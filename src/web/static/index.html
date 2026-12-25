@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GraphShield v5 — Threat Analyst Workbench</title>
+  <title>GraphShield v6 — Threat Analyst Workbench</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -53,8 +53,8 @@
           <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
         </svg>
       </div>
-      <h2 class="text-lg font-semibold text-white">Drop Windows PE Executable (.exe)</h2>
-      <p class="text-xs text-slate-400 mt-1">Runs StaticPEInspector Gate &rarr; angr CFGFast &rarr; GraphShield v5 3-Seed Ensemble</p>
+      <h2 class="text-lg font-semibold text-white">Drop Windows PE Binary (.exe / .dll)</h2>
+      <p class="text-xs text-slate-400 mt-1">Runs StaticPEInspector Gate &rarr; CFG Extraction (angr / CIL / Capstone) &rarr; GraphShield v6 + v7 Specialists</p>
     </div>
   </div>
 
@@ -96,7 +96,7 @@
           <div class="flex items-center gap-3">
             <span id="stage-3-icon" class="w-6 h-6 rounded-full bg-obsidian-700 text-slate-400 text-xs font-mono flex items-center justify-center">3</span>
             <div>
-              <div class="text-xs font-semibold text-slate-200">GraphShield v5 3-Seed Ensemble &amp; Attention</div>
+              <div class="text-xs font-semibold text-slate-200">GraphShield v6 + v7 Specialist Inference</div>
               <div class="text-[11px] text-slate-400">44-dim structural + SVD features &rarr; 3-seed GNN + OOF-calibrated triage</div>
             </div>
           </div>
@@ -121,9 +121,9 @@
         </div>
         <div>
           <div class="flex items-center gap-2 flex-wrap">
-            <h1 class="text-base font-bold tracking-wider text-white">GRAPHSHIELD <span class="text-cyan-400">v5</span></h1>
+            <h1 class="text-base font-bold tracking-wider text-white">GRAPHSHIELD <span class="text-cyan-400">v6</span></h1>
             <span id="header-model-pill" class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-obsidian-800 border border-obsidian-700 text-slate-300">
-              ImprovedGraphShield &bull; 3-Seed Ensemble &bull; 44-dim CFG
+              v6 Pilot + .NET / x86 DLL Specialists
             </span>
           </div>
           <p class="text-[11px] text-slate-400 hidden sm:block">Threat Analyst Workbench &mdash; Live angr CFGFast, 3-Seed Attention Attribution &amp; OOF-Calibrated 3-Zone Triage</p>
@@ -144,15 +144,15 @@
 
         <select id="triage-mode-select" class="px-2 py-1.5 rounded-xl text-xs font-mono bg-obsidian-950 border border-obsidian-700 text-emerald-300 focus:outline-none focus:border-cyan-400" title="Decision Mode">
           <option value="direct" selected>Direct Model (BENIGN / MALWARE)</option>
-          <option value="calibrated">Calibrated v5.1 (+REVIEW)</option>
+          <option value="calibrated">Calibrated v6.0 (+REVIEW)</option>
         </select>
 
         <label class="cursor-pointer ml-1 px-3 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-obsidian-950 font-semibold text-xs shadow-lg shadow-cyan-500/20 transition-all flex items-center gap-1.5">
           <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
           </svg>
-          <span>Upload .EXE</span>
-          <input id="file-input" type="file" accept=".exe,.bin,.pe,.c" class="hidden" />
+          <span>Upload .EXE / .DLL</span>
+          <input id="file-input" type="file" accept=".exe,.dll,.bin,.pe,.c" class="hidden" />
         </label>
       </div>
     </div>

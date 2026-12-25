@@ -69,7 +69,7 @@ def test_three_way_triage_and_toolchain_routing():
     cfg = WebAppConfig.load()
     pipe = WebAnalysisPipeline(cfg)
     bundle = pipe.bundles["reduced_arm"]
-    assert bundle.version == "v5.1.0"
+    assert bundle.version == "v6.0.0"
     assert len(bundle.ensemble_models) == 3
 
     v, r = bundle.triage_from_logits(-2.0, "x86", "msvc_rich")
@@ -79,29 +79,29 @@ def test_three_way_triage_and_toolchain_routing():
     assert v == "REVIEW" and len(r) == 1
 
     assert "nsis_inno" not in REVIEW_TOOLCHAIN_TAGS
-    v, r = bundle.triage_from_logits(-3.5, "x64", "nsis_inno")
+    v, r = bundle.triage_from_logits(-5.0, "x64", "nsis_inno")
     assert v == "BENIGN" and r == []
 
-    v, r = bundle.triage_from_logits(-3.5, "x64", "go_buildinfo")
+    v, r = bundle.triage_from_logits(-5.0, "x64", "go_buildinfo")
     assert v == "REVIEW" and len(r) == 1
 
     v, r = bundle.triage_from_logits(0.2, "x64", "msvc_rich")
     assert v == "REVIEW"
 
-    # v5.1 x86 high = +3.3894 (no spread gate for x86)
-    v, r = bundle.triage_from_logits(3.0, "x86", "msvc_rich", seed_delta_zs=[1.0, 3.0, 5.0])
+    # v6.0 x86 high = +2.8736 (no spread gate for x86)
+    v, r = bundle.triage_from_logits(2.0, "x86", "msvc_rich", seed_delta_zs=[0.0, 2.0, 4.0])
     assert v == "REVIEW"
-    v, r = bundle.triage_from_logits(3.5, "x86", "msvc_rich", seed_delta_zs=[1.0, 3.5, 6.0])
+    v, r = bundle.triage_from_logits(3.0, "x86", "msvc_rich", seed_delta_zs=[1.0, 3.0, 5.0])
     assert v == "MALWARE"
 
-    # v5.1 x64 spread gate (< 2.5 required for accepted BENIGN/MALWARE)
-    v, r = bundle.triage_from_logits(-4.0, "x64", "msvc_rich", seed_delta_zs=[-4.2, -4.0, -3.8])
+    # v6.0 x64 spread gate (< 4.0 required for accepted BENIGN/MALWARE; [-4.5818, +3.8334])
+    v, r = bundle.triage_from_logits(-5.0, "x64", "msvc_rich", seed_delta_zs=[-5.2, -5.0, -4.8])
     assert v == "BENIGN" and r == []
-    v, r = bundle.triage_from_logits(-4.0, "x64", "msvc_rich", seed_delta_zs=[-5.5, -4.0, -2.5])
+    v, r = bundle.triage_from_logits(-5.0, "x64", "msvc_rich", seed_delta_zs=[-7.5, -5.0, -2.5])
     assert v == "REVIEW" and any("Cross-seed logit spread" in msg for msg in r)
-    v, r = bundle.triage_from_logits(3.5, "x64", "msvc_rich", seed_delta_zs=[3.0, 3.5, 4.0])
+    v, r = bundle.triage_from_logits(4.2, "x64", "msvc_rich", seed_delta_zs=[3.5, 4.2, 4.9])
     assert v == "MALWARE" and r == []
-    v, r = bundle.triage_from_logits(3.5, "x64", "msvc_rich", seed_delta_zs=[2.0, 3.5, 5.0])
+    v, r = bundle.triage_from_logits(4.2, "x64", "msvc_rich", seed_delta_zs=[2.0, 4.2, 6.5])
     assert v == "REVIEW" and any("Cross-seed logit spread" in msg for msg in r)
 
 
@@ -153,7 +153,7 @@ def test_abstention_gates(tmp_path: Path):
         second = pipe.analyze_binary(str(cfg_pe))
         assert not first.cache_hit and second.cache_hit
         assert first.verdict in ("BENIGN", "REVIEW", "MALWARE")
-        assert first.thresholds == {"arch": "x64", "low": -3.0552, "high": 2.9423}
+        assert first.thresholds == {"arch": "x64", "low": -4.5818, "high": 3.8334}
         assert len(first.seed_delta_zs) == 3
         assert first.scan_id and len(first.top_attended_blocks) == 4
         assert len(first.cfg_graph["hotspot"]["nodes"]) == 4
@@ -171,9 +171,10 @@ def test_fastapi_endpoints_in_process(tmp_path: Path):
 
     client = TestClient(app)
     h = client.get("/api/health").json()
-    assert h["status"] == "healthy" and h["version"] == "5.1.0"
+    assert h["status"] == "healthy" and h["version"] == "6.0.0"
     assert h["ensemble_sizes"]["reduced_arm"] == 3
-    assert h["spread_cutoffs_by_arch"] == {"x86": None, "x64": 2.5}
+    assert h["spread_cutoffs_by_arch"] == {"x86": None, "x64": 4.0}
+    assert h["specialists"] == {"dotnet": True, "dll": True, "unpack_upx": True}
     assert "original_arm" not in h["loaded_models"]
 
     # Client validation errors must return 400/404, not 500
@@ -196,8 +197,8 @@ def test_fastapi_endpoints_in_process(tmp_path: Path):
         )
         assert r.status_code == 200
         body = r.json()
-        assert body["decision"] == "PREDICTED" and body["bundle_version"] == "v5.1.0"
-        assert any("lower-confidence" in w for w in body["warnings"])
+        assert body["decision"] == "PREDICTED" and body["bundle_version"] == "v6.0.0"
+        assert any("cross-seed spread < 4.0" in w for w in body["warnings"])
         nid = body["top_attended_blocks"][0]["node_id"]
         b = client.get(f"/api/block/{body['scan_id']}/{nid}")
         assert b.status_code == 200 and b.json()["node_id"] == nid
@@ -325,6 +326,61 @@ def test_direct_vs_calibrated_triage_modes(tmp_path: Path):
         assert r_cal.status_code == 200 and r_dir.status_code == 200
         assert r_dir.json()["verdict"] in ("BENIGN", "MALWARE")
         assert r_dir.json()["thresholds"] == {"arch": "x64", "low": 0.0, "high": 0.0}
-        assert r_cal.json()["thresholds"] == {"arch": "x64", "low": -3.0552, "high": 2.9423}
+        assert r_cal.json()["thresholds"] == {"arch": "x64", "low": -4.5818, "high": 3.8334}
     finally:
         sha_cfg_path.unlink(missing_ok=True)
+
+
+def test_v7_specialists_and_portable_tree_parity(tmp_path: Path):
+    from fastapi.testclient import TestClient
+    from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
+    from src.models.tree_bundle import export_sklearn_hgbt, export_sklearn_rf
+    from src.web.app import app
+
+    rng = np.random.default_rng(7)
+    x_synth = rng.normal(size=(80, 12)).astype(np.float32)
+    y_synth = (x_synth[:, 0] + 0.5 * x_synth[:, 1] > 0).astype(np.int64)
+
+    rf = RandomForestClassifier(n_estimators=8, max_depth=4, random_state=7).fit(x_synth, y_synth)
+    rf_npz = tmp_path / "rf.npz"
+    export_sklearn_rf(rf).save_npz(rf_npz)
+    from src.models.tree_bundle import PortableTreeEnsemble
+    rf_port = PortableTreeEnsemble.load_npz(rf_npz)
+    assert np.max(np.abs(rf.predict_proba(x_synth)[:, 1] - rf_port.predict_proba_pos(x_synth))) < 1e-5
+
+    gb = HistGradientBoostingClassifier(max_iter=8, max_depth=3, random_state=7).fit(x_synth, y_synth)
+    gb_npz = tmp_path / "gb.npz"
+    export_sklearn_hgbt(gb).save_npz(gb_npz)
+    gb_port = PortableTreeEnsemble.load_npz(gb_npz)
+    assert np.max(np.abs(gb.predict_proba(x_synth)[:, 1] - gb_port.predict_proba_pos(x_synth))) < 1e-5
+
+    cfg = WebAppConfig.load()
+    pipe = WebAnalysisPipeline(cfg)
+    assert pipe.dotnet_specialist is not None
+    assert pipe.dll_specialist is not None
+
+    # x64 DLL stays ABSTAINED; x86 DLL & .NET invoke specialists cleanly
+    dll64 = _make_minimal_pe(tmp_path, machine=0x8664, is_dll=True, name="mod64.dll")
+    r_dll64 = pipe.analyze_binary(str(dll64))
+    assert r_dll64.is_abstention and r_dll64.abstention_code == "DLL"
+
+    client = TestClient(app)
+    dotnet_demo = Path(r"C:\Windows\Microsoft.NET\Framework\v4.0.30319\AddInProcess.exe")
+    if dotnet_demo.exists():
+        r_net = client.post("/api/analyze", data={"sample_id": "addinprocess", "arm": "reduced"})
+        assert r_net.status_code == 200
+        j_net = r_net.json()
+        assert j_net["decision"] == "PREDICTED"
+        assert j_net["bundle_version"] == "v7.1-dotnet-hybrid"
+        assert j_net["verdict"] in ("BENIGN", "REVIEW", "MALWARE")
+        assert client.post("/api/explain", data={"sample_id": "addinprocess", "arm": "reduced"}).json()["abstention_code"] == "DOTNET"
+
+    dll86_demo = Path(r"C:\Windows\SysWOW64\version.dll")
+    if dll86_demo.exists():
+        r_dll86 = client.post("/api/analyze", data={"sample_id": "version_dll", "arm": "reduced"})
+        assert r_dll86.status_code == 200
+        j_dll = r_dll86.json()
+        assert j_dll["decision"] == "PREDICTED"
+        assert j_dll["bundle_version"] == "v7.0-dll-x86"
+        assert j_dll["verdict"] in ("BENIGN", "REVIEW", "MALWARE")
+        assert client.post("/api/explain", data={"sample_id": "version_dll", "arm": "reduced"}).json()["abstention_code"] == "DLL"

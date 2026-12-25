@@ -34,15 +34,15 @@ from src.models.improved_graphsage import ImprovedGraphShield
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
 DEFAULT_THRESHOLDS_BY_ARCH: Dict[str, Dict[str, float]] = {
-    # Selected strictly on 5-fold cross-fitted 3-seed v5 OOF (seeds 43, 44, 45)
+    # Selected strictly on 5-fold cross-fitted 3-seed v6 OOF (seeds 43, 44, 45)
     # under accepted FPR <= 2% and accepted TPR >= 95% (wide x64 CIs).
-    "x86": {"low": -1.3534, "high": 3.3894},
-    "x64": {"low": -3.0552, "high": 2.9423},
+    "x86": {"low": -1.5940, "high": 2.8736},
+    "x64": {"low": -4.5818, "high": 3.8334},
 }
 
 DEFAULT_SPREAD_CUTOFFS_BY_ARCH: Dict[str, Optional[float]] = {
     "x86": None,
-    "x64": 2.5,
+    "x64": 4.0,
 }
 
 REVIEW_TOOLCHAIN_TAGS = {
@@ -110,7 +110,7 @@ class VersionedBundle:
         svd_path: Path,
         thresholds_by_arch: Optional[Dict[str, Dict[str, float]]] = None,
         spread_cutoffs_by_arch: Optional[Dict[str, Optional[float]]] = None,
-        version: str = "v5.1.0",
+        version: str = "v6.0.0",
         device: str = "cpu",
         hidden_dim: int = 64,
     ) -> VersionedBundle:
@@ -133,7 +133,7 @@ class VersionedBundle:
         svd_path: Path,
         thresholds_by_arch: Optional[Dict[str, Dict[str, float]]] = None,
         spread_cutoffs_by_arch: Optional[Dict[str, Optional[float]]] = None,
-        version: str = "v5.1.0",
+        version: str = "v6.0.0",
         device: str = "cpu",
         hidden_dim: int = 64,
     ) -> VersionedBundle:

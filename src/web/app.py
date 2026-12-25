@@ -24,8 +24,8 @@ from .pipeline import AnalysisResult, WebAnalysisPipeline
 
 app = FastAPI(
     title="GraphShield Malware Analysis Service",
-    description="Control-Flow Graph Neural Network Detection with Calibrated 3-Zone Triage",
-    version="5.1.0",
+    description="Control-Flow Graph Neural Network + Specialist Detection with Calibrated 3-Zone Triage",
+    version="6.0.0",
 )
 
 app.add_middleware(
@@ -60,9 +60,14 @@ def health_check():
     return {
         "status": "healthy",
         "service": "GraphShield",
-        "version": "5.1.0",
+        "version": "6.0.0",
         "loaded_models": loaded_arms,
         "ensemble_sizes": {k: len(b.ensemble_models) for k, b in pipeline.bundles.items()},
+        "specialists": {
+            "dotnet": pipeline.dotnet_specialist is not None,
+            "dll": pipeline.dll_specialist is not None,
+            "unpack_upx": bool(config.screening.unpack_upx),
+        },
         "device": config.inference.device,
         "tau_threshold": config.inference.decision_threshold_tau,
         "thresholds_by_arch": config.inference.thresholds_by_arch,
@@ -88,10 +93,18 @@ def list_demo_samples():
         {
             "id": "addinprocess",
             "name": "AddInProcess.exe (Managed .NET)",
-            "expected_type": "ABSTAIN",
-            "cfg_source": "live_static_gate",
+            "expected_type": "BENIGN",
+            "cfg_source": "live_specialist",
             "path": r"C:\Windows\Microsoft.NET\Framework\v4.0.30319\AddInProcess.exe",
-            "category": "Live Static Gate · Managed .NET (2-node CLR Thunk)",
+            "category": "Live Specialist · Managed .NET (v7.1 CIL Hybrid)",
+        },
+        {
+            "id": "version_dll",
+            "name": "version.dll (Windows SysWOW64 x86 DLL)",
+            "expected_type": "BENIGN",
+            "cfg_source": "live_specialist",
+            "path": r"C:\Windows\SysWOW64\version.dll",
+            "category": "Live Specialist · Native x86 DLL (v7 Capstone RF)",
         },
         {
             "id": "upx_packed_demo",
@@ -99,7 +112,7 @@ def list_demo_samples():
             "expected_type": "ABSTAIN",
             "cfg_source": "live_static_gate",
             "path": str(root / "outputs_v2" / "demo_upx_samples" / "upx_packed_demo_1.exe"),
-            "category": "Live Static Gate · UPX Packed PE (packer_section:upx1)",
+            "category": "Live UPX Unpack / PACKED Gate (upx_packed_demo_1)",
         },
         {
             "id": "procmon",

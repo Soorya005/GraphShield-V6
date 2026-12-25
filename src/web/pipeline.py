@@ -36,6 +36,7 @@ from src.models.upx_unpacker import is_upx_candidate, safe_upx_unpack
 from .bundle import VersionedBundle, extract_and_featurize, predict_ensemble_with_attention
 from .cfg_viz import build_cfg_explainability
 from .config import WebAppConfig
+from .specialists import DllSpecialist, DotNetSpecialist
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -94,6 +95,8 @@ class WebAnalysisPipeline:
         self.bundles: Dict[str, VersionedBundle] = {}
         self.loaded_models: Dict[str, torch.nn.Module] = {}
         self.explainers: Dict[str, GraphShieldExplainer] = {}
+        self.dotnet_specialist: Optional[DotNetSpecialist] = None
+        self.dll_specialist: Optional[DllSpecialist] = None
         self._result_cache: OrderedDict[Tuple[str, str, str, str], Tuple[float, AnalysisResult]] = OrderedDict()
         self._scan_cache: OrderedDict[str, Dict[str, Any]] = OrderedDict()
         self._scan_cache_lock = threading.Lock()
@@ -137,6 +140,20 @@ class WebAnalysisPipeline:
                 )
             else:
                 print(f"[GraphShield Pipeline] Warning: Bundle artifacts missing for {arm_key}: {raw_ckpts} / {svd_path}")
+
+        scr = self.config.screening
+        if scr.enable_dotnet_specialist and not scr.abstain_on_managed_dotnet:
+            dn_dir = self._resolve_path(scr.dotnet_model_dir)
+            if dn_dir is not None:
+                self.dotnet_specialist = DotNetSpecialist.load(dn_dir, scr.dotnet_thresholds, device=device)
+                if self.dotnet_specialist is not None:
+                    print(f"[GraphShield Pipeline] Loaded {self.dotnet_specialist.version} from {dn_dir}")
+        if scr.enable_dll_specialist and not scr.abstain_on_dll:
+            dl_dir = self._resolve_path(scr.dll_model_dir)
+            if dl_dir is not None:
+                self.dll_specialist = DllSpecialist.load(dl_dir, scr.dll_thresholds, device=device)
+                if self.dll_specialist is not None:
+                    print(f"[GraphShield Pipeline] Loaded {self.dll_specialist.version} from {dl_dir}")
 
     def _purge_expired_scans_locked(self, now: float) -> None:
         expired = [k for k, v in self._scan_cache.items() if (now - v["created_at"]) > SCAN_CACHE_TTL_S]
@@ -344,25 +361,33 @@ class WebAnalysisPipeline:
 
         is_dotnet = bool(pe_info.get("is_dotnet", False))
         is_mixed_mode = bool(pe_info.get("is_mixed_mode", False))
-        if is_dotnet and not is_mixed_mode and scr.abstain_on_managed_dotnet:
-            return pe_info, self._abstain_result(
-                filename=filename, arm=arm, code="DOTNET",
-                reason=self.config.notices.get("dotnet_abstention_notice") or "Managed .NET CLR assembly.",
-                pe_info=pe_info, t0=t0, sha256=sha256,
-            )
+        arch_key = str(pe_info.get("arch_key", "unsupported"))
+        if is_dotnet and not is_mixed_mode:
+            if scr.abstain_on_managed_dotnet or not scr.enable_dotnet_specialist or self.dotnet_specialist is None:
+                return pe_info, self._abstain_result(
+                    filename=filename, arm=arm, code="DOTNET",
+                    reason=self.config.notices.get("dotnet_abstention_notice") or "Managed .NET CLR assembly.",
+                    pe_info=pe_info, t0=t0, sha256=sha256,
+                )
         if is_mixed_mode and scr.abstain_on_mixed_mode_cli:
             return pe_info, self._abstain_result(
                 filename=filename, arm=arm, code="MIXED_MODE_CLI",
                 reason="Mixed-mode C++/CLI binary contains managed IL alongside native code.",
                 pe_info=pe_info, t0=t0, sha256=sha256,
             )
-        if pe_info.get("is_dll", False) and scr.abstain_on_dll:
-            return pe_info, self._abstain_result(
-                filename=filename, arm=arm, code="DLL",
-                reason="Dynamic-Link Library (DLL) excluded from executable-only training/evaluation scope.",
-                pe_info=pe_info, t0=t0, sha256=sha256,
-            )
-        arch_key = str(pe_info.get("arch_key", "unsupported"))
+        if pe_info.get("is_dll", False) and not (is_dotnet and not is_mixed_mode):
+            if scr.abstain_on_dll or not scr.enable_dll_specialist or self.dll_specialist is None:
+                return pe_info, self._abstain_result(
+                    filename=filename, arm=arm, code="DLL",
+                    reason="Dynamic-Link Library (DLL) excluded from executable-only training/evaluation scope.",
+                    pe_info=pe_info, t0=t0, sha256=sha256,
+                )
+            if arch_key != "x86":
+                return pe_info, self._abstain_result(
+                    filename=filename, arm=arm, code="DLL",
+                    reason=f"DLL specialist supports x86 DLLs only ({arch_key} DLLs excluded until x64 DLL malware data is added).",
+                    pe_info=pe_info, t0=t0, sha256=sha256,
+                )
         if arch_key not in ("x86", "x64") and scr.abstain_on_unsupported_arch:
             return pe_info, self._abstain_result(
                 filename=filename, arm=arm, code="UNSUPPORTED_ARCH",
@@ -376,6 +401,15 @@ class WebAnalysisPipeline:
                 pe_info=pe_info, t0=t0, sha256=sha256,
             )
         return pe_info, None
+
+    def _select_specialist(self, pe_info: Dict[str, Any]):
+        is_dotnet = bool(pe_info.get("is_dotnet", False))
+        is_mixed_mode = bool(pe_info.get("is_mixed_mode", False))
+        if is_dotnet and not is_mixed_mode and self.dotnet_specialist is not None:
+            return self.dotnet_specialist
+        if bool(pe_info.get("is_dll", False)) and str(pe_info.get("arch_key", "")) == "x86" and self.dll_specialist is not None:
+            return self.dll_specialist
+        return None
 
     @staticmethod
     def _apply_triage(
@@ -450,7 +484,14 @@ class WebAnalysisPipeline:
                     reason=f"Cannot read binary (OS/AV lock): {exc}.",
                     pe_info={"is_pe": False, "error": str(exc)}, t0=t0,
                 )
-        cache_key = (sha256, model_arm_key, bundle.version, triage_mode)
+        cache_key = (
+            sha256,
+            model_arm_key,
+            bundle.version,
+            getattr(self.dotnet_specialist, "version", ""),
+            getattr(self.dll_specialist, "version", ""),
+            triage_mode,
+        )
         if provided_graph is None and sha256:
             cached_res = self._get_result_cache(cache_key)
             if cached_res is not None and ((not cached_res.scan_id) or self._touch_scan_cache(cached_res.scan_id)):
@@ -498,6 +539,7 @@ class WebAnalysisPipeline:
                     return abstain_res
             if abstain_res is not None:
                 return abstain_res
+            specialist = self._select_specialist(pe_info)
             is_dotnet = bool(pe_info.get("is_dotnet", False))
             is_mixed_mode = bool(pe_info.get("is_mixed_mode", False))
             arch_key = str(pe_info.get("arch_key", "unsupported"))
@@ -507,6 +549,29 @@ class WebAnalysisPipeline:
             raw_nodes: List[Dict[str, Any]] = []
             if provided_graph is not None:
                 x, edge_index = provided_graph
+            elif specialist is not None:
+                feat_res = specialist.extract_and_featurize_pe(
+                    str(analysis_path),
+                    max_nodes_abstain=self.config.screening.max_nodes_abstain,
+                )
+                angr_time_s = float(feat_res.get("angr_time_s", 0.0))
+                featurize_time_s = float(feat_res.get("featurize_time_s", 0.0))
+                if feat_res.get("error_code"):
+                    return self._abstain_result(
+                        filename=filename, arm=arm,
+                        code=str(feat_res["error_code"]),
+                        reason=str(feat_res["error_reason"]),
+                        pe_info=pe_info, warnings=list(extra_warnings), t0=t0,
+                        angr_time_s=angr_time_s, featurize_time_s=featurize_time_s,
+                    )
+                x = feat_res["x"]
+                edge_index = feat_res["edge_index"]
+                raw_nodes = feat_res.get("raw_nodes") or []
+                extra_warnings.append(
+                    f"DOTNET_CIL_EXTRACTED ({angr_time_s}s)"
+                    if specialist is self.dotnet_specialist
+                    else f"DLL_CAPSTONE_EXTRACTED ({angr_time_s}s)"
+                )
             else:
                 cached_cfg, is_red = self._find_cached_cfg(analysis_path, sha256=cfg_sha)
                 timeout_s = (
@@ -556,7 +621,7 @@ class WebAnalysisPipeline:
 
         fatal_reason, fatal_explanation, warnings = self.screener.screen(
             num_nodes=n_nodes, num_edges=n_edges,
-            is_dotnet=is_dotnet, is_mixed_mode=is_mixed_mode, is_pe=True,
+            is_dotnet=(is_dotnet and specialist is None), is_mixed_mode=is_mixed_mode, is_pe=True,
         )
         warnings.extend(extra_warnings)
         if fatal_reason is not None:
@@ -568,9 +633,14 @@ class WebAnalysisPipeline:
                 angr_time_s=angr_time_s, featurize_time_s=featurize_time_s,
             )
 
-        # 3. Neural Inference (3-seed ensemble + mean AttentionalGraphReadout weights)
+        # 3. Neural Inference (3-seed native ensemble or specialist wrapper)
         t_mod0 = time.perf_counter()
-        pred = predict_ensemble_with_attention(bundle, x, edge_index)
+        active_bundle = specialist.bundle if specialist is not None else bundle
+        pred = (
+            specialist.score(x, edge_index)
+            if specialist is not None
+            else predict_ensemble_with_attention(bundle, x, edge_index)
+        )
         z0 = pred["mean_z0"]
         z1 = pred["mean_z1"]
         delta_z = pred["mean_delta_z"]
@@ -579,24 +649,24 @@ class WebAnalysisPipeline:
         mean_attn = pred["mean_attention"]
         model_time_ms = round((time.perf_counter() - t_mod0) * 1000.0, 3)
 
-        # 4. Triage (calibrated v5.1 3-zone vs direct delta_z >= 0 model decision)
+        # 4. Triage (calibrated 3-zone vs direct delta_z >= 0 model decision)
         toolchain_info = dict(pe_info.get("toolchain") or {})
         verdict, review_reasons, thr_low, thr_high, confidence, triage_warnings = self._apply_triage(
-            bundle,
+            active_bundle,
             delta_z=delta_z,
             p_benign=p_benign,
             p_malware=p_malware,
             arch_key=arch_key,
-            toolchain_tag=toolchain_info.get("toolchain_tag"),
+            toolchain_tag=None if specialist is not None else toolchain_info.get("toolchain_tag"),
             seed_delta_zs=pred["seed_delta_zs"],
             triage_mode=triage_mode,
         )
         if triage_warnings:
             warnings.extend(triage_warnings)
-        if arch_key == "x64":
+        if arch_key == "x64" and specialist is None:
             warnings.append(
                 self.config.notices.get("x64_confidence_notice")
-                or "x64 verdicts are lower-confidence (requires cross-seed spread < 2.5)."
+                or "x64 verdicts are lower-confidence (requires cross-seed spread < 4.0)."
             )
 
         viz = build_cfg_explainability(
@@ -643,7 +713,7 @@ class WebAnalysisPipeline:
             angr_time_s=angr_time_s,
             featurize_time_s=featurize_time_s,
             model_time_ms=model_time_ms,
-            bundle_version=bundle.version,
+            bundle_version=active_bundle.version,
             review_reasons=review_reasons,
             toolchain_info=toolchain_info,
             sha256=sha256,
@@ -685,6 +755,13 @@ class WebAnalysisPipeline:
                     "error": abstain_res.abstention_reason,
                     "is_abstention": True,
                     "abstention_code": abstain_res.abstention_code,
+                }
+            if self._select_specialist(pe_info) is not None:
+                code = "DOTNET" if pe_info.get("is_dotnet") else "DLL"
+                return {
+                    "error": f"Per-block GNNExplainer supports native .EXE binaries only ({code} is scored via specialist).",
+                    "is_abstention": True,
+                    "abstention_code": code,
                 }
 
             arch_key = str(pe_info.get("arch_key", "unsupported"))

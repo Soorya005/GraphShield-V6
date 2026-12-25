@@ -1,4 +1,4 @@
-// GraphShield v5 Threat Analyst Workbench — Live FastAPI Client
+// GraphShield v6 Threat Analyst Workbench — Live FastAPI Client
 
 const QUICK_SAMPLE_IDS = ["fareit", "runas_x64", "tcpview", "upx_packed_demo"];
 
@@ -360,11 +360,12 @@ function renderAnalysisResult(data, activeSampleId = null) {
 
   updateThresholdGauge(data);
 
-  // Warnings box (always surface x64 lower-confidence note in UI)
+  // Warnings box
   const warnBox = document.getElementById("warnings-box");
   const allWarnings = [...(data.warnings || [])];
-  if (!data.is_abstention && pe.arch_key === "x64" && !allWarnings.some(w => w.includes("lower-confidence"))) {
-    allWarnings.push("x64 verdicts are lower-confidence (OOF AUC 0.893 vs 0.971 for x86; requires cross-seed spread < 2.5).");
+  const isNative = !String(data.bundle_version || "").startsWith("v7");
+  if (!data.is_abstention && isNative && pe.arch_key === "x64" && !allWarnings.some(w => w.includes("spread <"))) {
+    allWarnings.push("x64 native verdicts require cross-seed spread < 4.0.");
   }
   if (allWarnings.length > 0) {
     warnBox.innerHTML = allWarnings.map(w => `<div>&bull; ${escapeHtml(w)}</div>`).join("");
@@ -568,7 +569,7 @@ function startScanModal(label) {
 
   activate(1, "Inspecting...");
   stageTimers.push(setTimeout(() => { complete(1); activate(2, "Extracting CFG..."); bar.style.width = "48%"; }, 350));
-  stageTimers.push(setTimeout(() => { complete(2); activate(3, "Scoring v5..."); bar.style.width = "82%"; }, 1500));
+  stageTimers.push(setTimeout(() => { complete(2); activate(3, "Scoring v6 / v7..."); bar.style.width = "82%"; }, 1500));
 }
 
 function finishScanModal() {

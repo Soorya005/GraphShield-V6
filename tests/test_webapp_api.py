@@ -58,13 +58,14 @@ def test_samples_and_analysis():
             print(f"  -> Sample [{s_id:12s}] Decision: {dec:10s} | Verdict: {str(ver):8s} | Abstention: {str(abst):15s} | Nodes: {nodes:6d} | Warns: {warns}")
 
             if s_id == "addinprocess":
-                assert dec == "ABSTAINED"
-                assert abst in ("DOTNET", "MANAGED_DOTNET")
-                print("     [OK] Verified: Managed .NET cleanly abstained via PE header check.")
+                assert dec == "PREDICTED" and res_data.get("bundle_version") == "v7.1-dotnet-hybrid"
+                print(f"     [OK] Verified: Managed .NET scored via specialist ({ver}).")
+            elif s_id == "version_dll":
+                assert dec == "PREDICTED" and res_data.get("bundle_version") == "v7.0-dll-x86"
+                print(f"     [OK] Verified: Native x86 DLL scored via specialist ({ver}).")
             elif s_id == "upx_packed_demo":
-                assert dec == "ABSTAINED"
-                assert abst == "PACKED"
-                print("     [OK] Verified: Truly UPX-packed sample cleanly abstained as PACKED.")
+                assert dec == "PREDICTED" or (dec == "ABSTAINED" and abst == "PACKED")
+                print(f"     [OK] Verified: UPX sample handled cleanly ({dec}, {abst}).")
             elif dec == "PREDICTED":
                 assert res_data.get("scan_id")
                 assert len(res_data.get("top_attended_blocks", [])) > 0

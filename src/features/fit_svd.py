@@ -234,7 +234,8 @@ def load_svd(svd_path: str) -> Tuple[HashingVectorizer, Any]:
         raise FileNotFoundError(f"Fitted SVD not found: {svd_path}")
     if svd_path.endswith(".npz"):
         with np.load(svd_path) as data:
-            svd: Any = _NpzSVD(data["components_"])
+            key = "components_" if "components_" in data.files else "components"
+            svd: Any = _NpzSVD(data[key])
     else:
         svd = joblib.load(svd_path)
     vectorizer = _make_vectorizer()  # stateless; always identical

@@ -69,8 +69,10 @@ def test_pipeline_opt_in_upx_unpack(tmp_path: Path, monkeypatch):
     unpacked_pe.write_bytes(_minimal_pe_bytes())
 
     cfg = WebAppConfig.load()
-    assert cfg.screening.unpack_upx is False
-    pipe_default = WebAnalysisPipeline(cfg)
+    assert cfg.screening.unpack_upx is True
+    cfg_off = WebAppConfig.load()
+    cfg_off.screening.unpack_upx = False
+    pipe_default = WebAnalysisPipeline(cfg_off)
 
     def _fake_inspect(path: str, max_raw_pe_size_mb: float = 15.0):
         is_packed = Path(path) == packed_pe
@@ -97,7 +99,7 @@ def test_pipeline_opt_in_upx_unpack(tmp_path: Path, monkeypatch):
     assert ab.is_abstention and ab.abstention_code == "PACKED"
 
     cfg_opt = WebAppConfig.load()
-    cfg_opt.screening.unpack_upx = True
+    assert cfg_opt.screening.unpack_upx is True
     pipe_opt = WebAnalysisPipeline(cfg_opt)
 
     monkeypatch.setattr(

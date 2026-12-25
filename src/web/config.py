@@ -23,7 +23,7 @@ class ModelConfig:
     in_channels: int = 44
     hidden_dim: int = 64
     num_classes: int = 2
-    bundle_version: str = "v5.0.0"
+    bundle_version: str = "v6.0.0"
 
 
 @dataclass
@@ -45,24 +45,34 @@ class InferenceConfig:
     memory_cap_mb: int = 4096
     thresholds_by_arch: Dict[str, Dict[str, float]] = field(
         default_factory=lambda: {
-            "x86": {"low": -1.3534, "high": 3.3894},
-            "x64": {"low": -3.0552, "high": 2.9423},
+            "x86": {"low": -1.5940, "high": 2.8736},
+            "x64": {"low": -4.5818, "high": 3.8334},
         }
     )
     spread_cutoffs_by_arch: Dict[str, Optional[float]] = field(
-        default_factory=lambda: {"x86": None, "x64": 2.5}
+        default_factory=lambda: {"x86": None, "x64": 4.0}
     )
 
 
 @dataclass
 class ScreeningConfig:
-    abstain_on_managed_dotnet: bool = True
+    abstain_on_managed_dotnet: bool = False
     abstain_on_mixed_mode_cli: bool = True
-    abstain_on_dll: bool = True
+    abstain_on_dll: bool = False
     abstain_on_installer: bool = True
     abstain_on_frozen_script: bool = True
     abstain_on_packed: bool = True
-    unpack_upx: bool = False
+    unpack_upx: bool = True
+    enable_dotnet_specialist: bool = True
+    enable_dll_specialist: bool = True
+    dotnet_model_dir: str = "models_v7_proto/dotnet_v7_1"
+    dll_model_dir: str = "models_v7_proto/dll_v7"
+    dotnet_thresholds: Dict[str, float] = field(
+        default_factory=lambda: {"low": -1.5304, "high": 0.8776}
+    )
+    dll_thresholds: Dict[str, float] = field(
+        default_factory=lambda: {"low": -0.3991, "high": 1.9258}
+    )
     abstain_on_unsupported_arch: bool = True
     abstain_on_empty_cfg: bool = True
     abstain_on_degenerate_stub: bool = True
