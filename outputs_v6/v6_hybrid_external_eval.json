@@ -1,0 +1,323 @@
+{
+  "meta": {
+    "fold": 0,
+    "val_gnn_weights": {
+      "43": 0.7,
+      "44": 0.65,
+      "45": 0.65
+    },
+    "mean_val_gnn_weight": 0.6667,
+    "thresholds_by_arch": {
+      "x86": {
+        "low": -1.4001,
+        "high": 2.499
+      },
+      "x64": {
+        "low": -4.3292,
+        "high": 3.1198
+      }
+    },
+    "spread_cutoffs_by_arch": {
+      "x86": 4.0,
+      "x64": null
+    }
+  },
+  "external_test_v6_gnn_auc": 0.8747,
+  "external_test_v6_hybrid_auc": 0.8689,
+  "external_test_v6_hybrid": {
+    "overall": {
+      "n": 139,
+      "n_ben": 62,
+      "n_mal": 77,
+      "roc_auc": 0.8689,
+      "coverage": 0.2086,
+      "ben_coverage": 0.0484,
+      "mal_coverage": 0.3377,
+      "accepted_fpr": 1.0,
+      "accepted_tpr": 1.0,
+      "ben_verdicts": {
+        "BENIGN": 0,
+        "REVIEW": 59,
+        "MALWARE": 3
+      },
+      "mal_verdicts": {
+        "BENIGN": 0,
+        "REVIEW": 51,
+        "MALWARE": 26
+      }
+    },
+    "by_arch": {
+      "x86": {
+        "n": 20,
+        "n_ben": 18,
+        "n_mal": 2,
+        "roc_auc": 0.6667,
+        "coverage": 0.1,
+        "ben_coverage": 0.1111,
+        "mal_coverage": 0.0,
+        "accepted_fpr": 1.0,
+        "accepted_tpr": 0.0,
+        "ben_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 16,
+          "MALWARE": 2
+        },
+        "mal_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 2,
+          "MALWARE": 0
+        },
+        "ci_95": {
+          "roc_auc": [
+            0.3889,
+            0.9412
+          ],
+          "accepted_fpr": [
+            0.0,
+            1.0
+          ],
+          "accepted_tpr": [
+            0.0,
+            0.0
+          ],
+          "coverage": [
+            0.0,
+            0.2353
+          ]
+        }
+      },
+      "x64": {
+        "n": 119,
+        "n_ben": 44,
+        "n_mal": 75,
+        "roc_auc": 0.8942,
+        "coverage": 0.2269,
+        "ben_coverage": 0.0227,
+        "mal_coverage": 0.3467,
+        "accepted_fpr": 1.0,
+        "accepted_tpr": 1.0,
+        "ben_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 43,
+          "MALWARE": 1
+        },
+        "mal_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 49,
+          "MALWARE": 26
+        },
+        "ci_95": {
+          "roc_auc": [
+            0.7828,
+            0.9718
+          ],
+          "accepted_fpr": [
+            0.0,
+            1.0
+          ],
+          "accepted_tpr": [
+            1.0,
+            1.0
+          ],
+          "coverage": [
+            0.0624,
+            0.4095
+          ]
+        }
+      }
+    },
+    "by_linker": {
+      "older_or_other": {
+        "n": 72,
+        "n_ben": 32,
+        "n_mal": 40,
+        "roc_auc": 0.8414,
+        "coverage": 0.1944,
+        "ben_coverage": 0.0938,
+        "mal_coverage": 0.275,
+        "accepted_fpr": 1.0,
+        "accepted_tpr": 1.0,
+        "ben_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 29,
+          "MALWARE": 3
+        },
+        "mal_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 29,
+          "MALWARE": 11
+        }
+      },
+      "msvc_14x": {
+        "n": 67,
+        "n_ben": 30,
+        "n_mal": 37,
+        "roc_auc": 0.8973,
+        "coverage": 0.2239,
+        "ben_coverage": 0.0,
+        "mal_coverage": 0.4054,
+        "accepted_fpr": 0.0,
+        "accepted_tpr": 1.0,
+        "ben_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 30,
+          "MALWARE": 0
+        },
+        "mal_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 22,
+          "MALWARE": 15
+        }
+      }
+    },
+    "by_toolchain": {
+      "delphi_fpc": {
+        "n": 10,
+        "n_ben": 0,
+        "n_mal": 10,
+        "roc_auc": null,
+        "coverage": 0.0,
+        "ben_coverage": 0.0,
+        "mal_coverage": 0.0,
+        "accepted_fpr": 0.0,
+        "accepted_tpr": 0.0,
+        "ben_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 0,
+          "MALWARE": 0
+        },
+        "mal_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 10,
+          "MALWARE": 0
+        }
+      },
+      "gcc_mingw": {
+        "n": 37,
+        "n_ben": 24,
+        "n_mal": 13,
+        "roc_auc": 0.8494,
+        "coverage": 0.027,
+        "ben_coverage": 0.0,
+        "mal_coverage": 0.0769,
+        "accepted_fpr": 0.0,
+        "accepted_tpr": 1.0,
+        "ben_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 24,
+          "MALWARE": 0
+        },
+        "mal_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 12,
+          "MALWARE": 1
+        }
+      },
+      "go_buildinfo": {
+        "n": 13,
+        "n_ben": 3,
+        "n_mal": 10,
+        "roc_auc": 1.0,
+        "coverage": 0.8462,
+        "ben_coverage": 0.3333,
+        "mal_coverage": 1.0,
+        "accepted_fpr": 1.0,
+        "accepted_tpr": 1.0,
+        "ben_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 2,
+          "MALWARE": 1
+        },
+        "mal_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 0,
+          "MALWARE": 10
+        }
+      },
+      "msvc_rich": {
+        "n": 54,
+        "n_ben": 24,
+        "n_mal": 30,
+        "roc_auc": 0.8653,
+        "coverage": 0.2778,
+        "ben_coverage": 0.0833,
+        "mal_coverage": 0.4333,
+        "accepted_fpr": 1.0,
+        "accepted_tpr": 1.0,
+        "ben_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 22,
+          "MALWARE": 2
+        },
+        "mal_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 17,
+          "MALWARE": 13
+        }
+      },
+      "non_rich_other": {
+        "n": 12,
+        "n_ben": 2,
+        "n_mal": 10,
+        "roc_auc": 0.8,
+        "coverage": 0.0,
+        "ben_coverage": 0.0,
+        "mal_coverage": 0.0,
+        "accepted_fpr": 0.0,
+        "accepted_tpr": 0.0,
+        "ben_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 2,
+          "MALWARE": 0
+        },
+        "mal_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 10,
+          "MALWARE": 0
+        }
+      },
+      "qt_cpp": {
+        "n": 1,
+        "n_ben": 0,
+        "n_mal": 1,
+        "roc_auc": null,
+        "coverage": 0.0,
+        "ben_coverage": 0.0,
+        "mal_coverage": 0.0,
+        "accepted_fpr": 0.0,
+        "accepted_tpr": 0.0,
+        "ben_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 0,
+          "MALWARE": 0
+        },
+        "mal_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 1,
+          "MALWARE": 0
+        }
+      },
+      "rust_msvc": {
+        "n": 12,
+        "n_ben": 9,
+        "n_mal": 3,
+        "roc_auc": 1.0,
+        "coverage": 0.1667,
+        "ben_coverage": 0.0,
+        "mal_coverage": 0.6667,
+        "accepted_fpr": 0.0,
+        "accepted_tpr": 1.0,
+        "ben_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 9,
+          "MALWARE": 0
+        },
+        "mal_verdicts": {
+          "BENIGN": 0,
+          "REVIEW": 1,
+          "MALWARE": 2
+        }
+      }
+    }
+  }
+}

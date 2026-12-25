@@ -92,15 +92,15 @@
     "enable_dotnet_specialist": true,
     "enable_dll_specialist": true,
     "dotnet_model_dir": "models_v7_proto/dotnet_v7_1",
-    "dll_model_dir": "models_v7_proto/dll_v7",
+    "dll_model_dir": "models_v7_proto/dll_v7_1",
     "dotnet_thresholds": { "low": -1.5304, "high": 0.8776 },
-    "dll_thresholds": { "low": -0.3991, "high": 1.9258 }
+    "dll_thresholds": { "low": -1.1805, "high": 1.8358 }
   },
   "notices": {
-    "unseen_family_notice": "GraphShield v6 Pilot + v7 Specialists: Native PE .EXE uses v6 3-seed Fold-0 ensemble; .NET uses v7.1 CIL hybrid; x86 .DLL uses v7 Capstone RF (x64 DLLs abstain).",
+    "unseen_family_notice": "GraphShield v6 Pilot + v7.1 Specialists: Native PE .EXE uses v6 3-seed Fold-0 ensemble; .NET uses v7.1 CIL hybrid; x86 .DLL uses v7.1 Capstone hybrid (x64 DLLs abstain).",
     "x64_confidence_notice": "x64 native verdicts use cross-fitted OOF thresholds with cross-seed spread < 4.0 (0.04%–2.29% FPR band; external x64 coverage gaps remain on newer families).",
     "dotnet_abstention_notice": "Managed .NET CLR assembly (scored via v7.1 CIL specialist when enabled; abstains otherwise).",
     "ood_graph_notice": "Graph scale (N nodes) exceeds standard training distribution. Logits may extrapolate.",
-    "checkpoint_lineage_note": "Production bundle v6.0.0 runs v6 native Fold-0 ensemble (models_v6/best_production_graphshield_v3_seed{43,44,45}.pt + fitted_svd_32_v6_components.npz) plus pickle-free v7.1 .NET CIL and v7 x86-only .DLL specialists."
+    "checkpoint_lineage_note": "Production bundle v6.0.0 runs v6 native Fold-0 ensemble (models_v6/best_production_graphshield_v3_seed{43,44,45}.pt + fitted_svd_32_v6_components.npz) plus pickle-free v7.1 .NET CIL and v7.1 x86-only .DLL hybrid specialists."
   }
 }

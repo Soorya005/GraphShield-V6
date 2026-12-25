@@ -104,7 +104,7 @@ def list_demo_samples():
             "expected_type": "BENIGN",
             "cfg_source": "live_specialist",
             "path": r"C:\Windows\SysWOW64\version.dll",
-            "category": "Live Specialist · Native x86 DLL (v7 Capstone RF)",
+            "category": "Live Specialist · Native x86 DLL (v7.1 Capstone Hybrid)",
         },
         {
             "id": "upx_packed_demo",

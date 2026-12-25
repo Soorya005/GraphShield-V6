@@ -756,38 +756,45 @@ class WebAnalysisPipeline:
                     "is_abstention": True,
                     "abstention_code": abstain_res.abstention_code,
                 }
-            if self._select_specialist(pe_info) is not None:
-                code = "DOTNET" if pe_info.get("is_dotnet") else "DLL"
-                return {
-                    "error": f"Per-block GNNExplainer supports native .EXE binaries only ({code} is scored via specialist).",
-                    "is_abstention": True,
-                    "abstention_code": code,
-                }
-
-            arch_key = str(pe_info.get("arch_key", "unsupported"))
-            timeout_s = (
-                self.config.inference.angr_timeout_x86_s
-                if arch_key == "x86"
-                else self.config.inference.angr_timeout_x64_s
-            )
-            cached_cfg, is_red = self._find_cached_cfg(p, sha256=sha256)
-            feat_res = extract_and_featurize(
-                bundle,
-                cfg_dict=cached_cfg,
-                file_path=str(p),
-                reduce_pcc=True,
-                is_already_reduced=is_red,
-                timeout_s=timeout_s,
-                memory_cap_mb=self.config.inference.memory_cap_mb,
-                max_nodes_abstain=self.config.screening.max_nodes_abstain,
-            )
+            specialist = self._select_specialist(pe_info)
+            if specialist is not None:
+                import torch
+                if isinstance(specialist.bundle.model, torch.nn.Identity):
+                    code = "DOTNET" if pe_info.get("is_dotnet") else "DLL"
+                    return {
+                        "error": f"No PyTorch GNN model loaded for {code} specialist.",
+                        "is_abstention": True,
+                        "abstention_code": code,
+                    }
+                feat_res = specialist.extract_and_featurize_pe(
+                    str(p),
+                    max_nodes_abstain=self.config.screening.max_nodes_abstain,
+                )
+            else:
+                arch_key = str(pe_info.get("arch_key", "unsupported"))
+                timeout_s = (
+                    self.config.inference.angr_timeout_x86_s
+                    if arch_key == "x86"
+                    else self.config.inference.angr_timeout_x64_s
+                )
+                cached_cfg, is_red = self._find_cached_cfg(p, sha256=sha256)
+                feat_res = extract_and_featurize(
+                    bundle,
+                    cfg_dict=cached_cfg,
+                    file_path=str(p),
+                    reduce_pcc=True,
+                    is_already_reduced=is_red,
+                    timeout_s=timeout_s,
+                    memory_cap_mb=self.config.inference.memory_cap_mb,
+                    max_nodes_abstain=self.config.screening.max_nodes_abstain,
+                )
             if feat_res.get("error_code"):
                 return {"error": feat_res["error_reason"], "is_abstention": True, "abstention_code": feat_res["error_code"]}
 
             fatal_reason, fatal_explanation, _ = self.screener.screen(
                 num_nodes=int(feat_res["x"].shape[0]),
                 num_edges=int(feat_res["edge_index"].shape[1]),
-                is_dotnet=bool(pe_info.get("is_dotnet", False)),
+                is_dotnet=bool(pe_info.get("is_dotnet", False)) and specialist is None,
                 is_mixed_mode=bool(pe_info.get("is_mixed_mode", False)),
                 is_pe=True,
             )
@@ -795,7 +802,13 @@ class WebAnalysisPipeline:
                 code = "ZERO_NODES" if fatal_reason == AbstentionReason.EMPTY_CFG else fatal_reason.name
                 return {"error": fatal_explanation or code, "is_abstention": True, "abstention_code": code}
 
-            explainer = self.get_explainer(arm)
+            if specialist is not None:
+                exp_key = f"specialist_{specialist.version}"
+                if exp_key not in self.explainers:
+                    self.explainers[exp_key] = GraphShieldExplainer(specialist.bundle.model, epochs=40)
+                explainer = self.explainers[exp_key]
+            else:
+                explainer = self.get_explainer(arm)
             res = explainer.explain(
                 x=feat_res["x"],
                 edge_index=feat_res["edge_index"],

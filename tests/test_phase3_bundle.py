@@ -373,7 +373,10 @@ def test_v7_specialists_and_portable_tree_parity(tmp_path: Path):
         assert j_net["decision"] == "PREDICTED"
         assert j_net["bundle_version"] == "v7.1-dotnet-hybrid"
         assert j_net["verdict"] in ("BENIGN", "REVIEW", "MALWARE")
-        assert client.post("/api/explain", data={"sample_id": "addinprocess", "arm": "reduced"}).json()["abstention_code"] == "DOTNET"
+        exp_net = client.post("/api/explain", data={"sample_id": "addinprocess", "arm": "reduced"})
+        assert exp_net.status_code == 200
+        assert exp_net.json()["prediction_label"] in ("BENIGN", "MALWARE")
+        assert len(exp_net.json()["subgraph_nodes"]) > 0
 
     dll86_demo = Path(r"C:\Windows\SysWOW64\version.dll")
     if dll86_demo.exists():
@@ -381,6 +384,9 @@ def test_v7_specialists_and_portable_tree_parity(tmp_path: Path):
         assert r_dll86.status_code == 200
         j_dll = r_dll86.json()
         assert j_dll["decision"] == "PREDICTED"
-        assert j_dll["bundle_version"] == "v7.0-dll-x86"
+        assert j_dll["bundle_version"] == "v7.1-dll-x86-hybrid"
         assert j_dll["verdict"] in ("BENIGN", "REVIEW", "MALWARE")
-        assert client.post("/api/explain", data={"sample_id": "version_dll", "arm": "reduced"}).json()["abstention_code"] == "DLL"
+        exp_dll = client.post("/api/explain", data={"sample_id": "version_dll", "arm": "reduced"})
+        assert exp_dll.status_code == 200
+        assert exp_dll.json()["prediction_label"] in ("BENIGN", "MALWARE")
+        assert len(exp_dll.json()["subgraph_nodes"]) > 0

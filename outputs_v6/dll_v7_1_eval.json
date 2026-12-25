@@ -1,0 +1,92 @@
+{
+  "n_train": 385,
+  "by_source": {
+    "win_syswow64": 93,
+    "dike_malware": 90,
+    "mb_v7_malware": 80,
+    "v4_oss_dll": 75,
+    "win_pfx86_dll": 47
+  },
+  "x64_excluded": true,
+  "bundle_size_kb": 370.4,
+  "elapsed_s": 2414.2,
+  "cv_5fold_x86_only": {
+    "rf_91d": {
+      "n": 385,
+      "n_ben": 215,
+      "n_mal": 170,
+      "roc_auc": 0.9416,
+      "bacc_at_0": 0.8574,
+      "fpr_at_0": 0.0558,
+      "tpr_at_0": 0.7706
+    },
+    "reg_gbdt_91d": {
+      "n": 385,
+      "n_ben": 215,
+      "n_mal": 170,
+      "roc_auc": 0.9491,
+      "bacc_at_0": 0.8687,
+      "fpr_at_0": 0.0744,
+      "tpr_at_0": 0.8118
+    },
+    "tree_ens_91d": {
+      "n": 385,
+      "n_ben": 215,
+      "n_mal": 170,
+      "roc_auc": 0.9499,
+      "bacc_at_0": 0.8622,
+      "fpr_at_0": 0.0698,
+      "tpr_at_0": 0.7941
+    },
+    "gnn_3hop": {
+      "n": 385,
+      "n_ben": 215,
+      "n_mal": 170,
+      "roc_auc": 0.9173,
+      "bacc_at_0": 0.8674,
+      "fpr_at_0": 0.1535,
+      "tpr_at_0": 0.8882
+    },
+    "hybrid_gnn_plus_trees": {
+      "n": 385,
+      "n_ben": 215,
+      "n_mal": 170,
+      "roc_auc": 0.9535,
+      "bacc_at_0": 0.8558,
+      "fpr_at_0": 0.0884,
+      "tpr_at_0": 0.8
+    }
+  },
+  "source_fpr_hybrid_at_0": {
+    "v4_oss_dll": 0.16,
+    "win_pfx86_dll": 0.1064,
+    "win_syswow64": 0.0215
+  },
+  "three_zone_hybrid": {
+    "low": -1.1805,
+    "high": 1.8358,
+    "coverage": 0.6156,
+    "accepted_fpr": 0.0148,
+    "accepted_tpr": 0.9608
+  },
+  "blind_code_bearing_x86_benign_holdout": {
+    "n": 58,
+    "fpr_at_0": 0.0862,
+    "tpr_at_0": null,
+    "verdicts": {
+      "BENIGN": 44,
+      "REVIEW": 14,
+      "MALWARE": 0
+    }
+  },
+  "blind_dike_x86_malware_holdout": {
+    "n": 150,
+    "fpr_at_0": null,
+    "tpr_at_0": 1.0,
+    "verdicts": {
+      "BENIGN": 0,
+      "REVIEW": 1,
+      "MALWARE": 149
+    }
+  }
+}

@@ -66,12 +66,12 @@ class ScreeningConfig:
     enable_dotnet_specialist: bool = True
     enable_dll_specialist: bool = True
     dotnet_model_dir: str = "models_v7_proto/dotnet_v7_1"
-    dll_model_dir: str = "models_v7_proto/dll_v7"
+    dll_model_dir: str = "models_v7_proto/dll_v7_1"
     dotnet_thresholds: Dict[str, float] = field(
         default_factory=lambda: {"low": -1.5304, "high": 0.8776}
     )
     dll_thresholds: Dict[str, float] = field(
-        default_factory=lambda: {"low": -0.3991, "high": 1.9258}
+        default_factory=lambda: {"low": -1.1805, "high": 1.8358}
     )
     abstain_on_unsupported_arch: bool = True
     abstain_on_empty_cfg: bool = True

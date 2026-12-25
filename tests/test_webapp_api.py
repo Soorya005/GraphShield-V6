@@ -61,7 +61,7 @@ def test_samples_and_analysis():
                 assert dec == "PREDICTED" and res_data.get("bundle_version") == "v7.1-dotnet-hybrid"
                 print(f"     [OK] Verified: Managed .NET scored via specialist ({ver}).")
             elif s_id == "version_dll":
-                assert dec == "PREDICTED" and res_data.get("bundle_version") == "v7.0-dll-x86"
+                assert dec == "PREDICTED" and res_data.get("bundle_version") == "v7.1-dll-x86-hybrid"
                 print(f"     [OK] Verified: Native x86 DLL scored via specialist ({ver}).")
             elif s_id == "upx_packed_demo":
                 assert dec == "PREDICTED" or (dec == "ABSTAINED" and abst == "PACKED")

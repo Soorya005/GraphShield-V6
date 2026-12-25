@@ -8,10 +8,12 @@ v5.1.0 frozen PACKED abstention behavior remains unchanged.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 import shutil
 import subprocess
-from typing import Any, Dict, Optional
+import sys
+from typing import Any, Dict, List, Optional
 
 from src.models.abstention import StaticPEInspector
 
@@ -24,8 +26,30 @@ class UPXUnpackResult:
     unpacked_pe_info: Optional[Dict[str, Any]] = None
 
 
+@lru_cache(maxsize=1)
+def _has_wsl_upx() -> bool:
+    if sys.platform != "win32" or not shutil.which("wsl"):
+        return False
+    try:
+        proc = subprocess.run(["wsl", "-e", "which", "upx"], capture_output=True, text=True, timeout=4)
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
+def _win_to_wsl_path(p: Path) -> Optional[str]:
+    rp = p.resolve()
+    drv = rp.drive.rstrip(":").lower()
+    if len(drv) != 1 or not drv.isalpha():
+        return None
+    return f"/mnt/{drv}{rp.as_posix()[2:]}"
+
+
 def find_upx_binary() -> Optional[str]:
-    return shutil.which("upx")
+    native = shutil.which("upx")
+    if native:
+        return native
+    return "wsl:upx" if _has_wsl_upx() else None
 
 
 def is_upx_candidate(pe_info: Dict[str, Any]) -> bool:
@@ -60,8 +84,16 @@ def safe_upx_unpack(
     shutil.copy2(src, staged)
 
     try:
+        if upx == "wsl:upx":
+            wsl_out = _win_to_wsl_path(out_pe)
+            wsl_staged = _win_to_wsl_path(staged)
+            if not wsl_out or not wsl_staged:
+                return UPXUnpackResult(ok=False, reason="upx_binary_not_found")
+            cmd: List[str] = ["wsl", "-e", "upx", "-d", "-q", "-o", wsl_out, wsl_staged]
+        else:
+            cmd = [upx, "-d", "-q", "-o", str(out_pe), str(staged)]
         proc = subprocess.run(
-            [upx, "-d", "-q", "-o", str(out_pe), str(staged)],
+            cmd,
             capture_output=True,
             text=True,
             timeout=timeout_s,
