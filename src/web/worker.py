@@ -1,4 +1,4 @@
-"""Isolated subprocess worker for GraphShield web scans with hard timeout and OS memory cap."""
+"""Isolated subprocess worker (one-shot or warm persistent) for GraphShield web scans with hard timeout and OS memory cap."""
 from __future__ import annotations
 
 import json
@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -83,7 +84,7 @@ def apply_os_memory_limit(mem_mb: int) -> Any:
     return None
 
 
-def _kill_process_tree(proc: subprocess.Popen[bytes]) -> None:
+def _kill_process_tree(proc: subprocess.Popen[Any]) -> None:
     if sys.platform == "win32":
         subprocess.run(
             ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
@@ -100,6 +101,24 @@ def _kill_process_tree(proc: subprocess.Popen[bytes]) -> None:
         pass
 
 
+def _serialize_scan_cache(pipe: Any, scan_id: str) -> Optional[Dict[str, Any]]:
+    if not scan_id:
+        return None
+    with pipe._scan_cache_lock:
+        entry = pipe._scan_cache.get(scan_id)
+        if entry is None:
+            return None
+        return {
+            "n_nodes": int(entry["n_nodes"]),
+            "raw_nodes": entry["raw_nodes"],
+            "in_deg": [int(v) for v in entry["in_deg"]],
+            "out_deg": [int(v) for v in entry["out_deg"]],
+            "mean_attn": [float(v) for v in entry["mean_attn"]],
+            "norm_attn": [float(v) for v in entry["norm_attn"]],
+            "x_struct": entry["x_struct"].tolist(),
+        }
+
+
 def run_scan_subprocess(
     action: str,
     file_path: str,
@@ -110,7 +129,7 @@ def run_scan_subprocess(
     timeout_s: int = 180,
     mem_mb: int = 4096,
 ) -> Dict[str, Any]:
-    """Execute one scan or explain request in an isolated subprocess with hard timeout and memory limit."""
+    """Execute one scan or explain request in a cold isolated subprocess with hard timeout and memory limit."""
     work_dir = tempfile.mkdtemp(prefix="graphshield_worker_")
     out_json = os.path.join(work_dir, "worker_out.json")
     cmd = [
@@ -143,6 +162,7 @@ def run_scan_subprocess(
             _kill_process_tree(proc)
             return {
                 "status": "timeout",
+                "killed_pid": int(proc.pid),
                 "error_code": "SCAN_TIMEOUT",
                 "error_reason": f"Isolated analysis worker exceeded hard timeout of {timeout_s}s.",
             }
@@ -164,7 +184,165 @@ def run_scan_subprocess(
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
+class WarmWorkerClient:
+    """Persistent isolated subprocess worker bounded by JobObject/RLIMIT_AS and killed/respawned on timeout."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._proc: Optional[subprocess.Popen[str]] = None
+        self._mem_mb: int = 4096
+        self._cfg_path: Optional[str] = None
+
+    def _ensure_started(self, mem_mb: int, config_path: Optional[str]) -> subprocess.Popen[str]:
+        if (
+            self._proc is not None
+            and self._proc.poll() is None
+            and self._mem_mb == mem_mb
+            and self._cfg_path == config_path
+        ):
+            return self._proc
+        self.close()
+        env = os.environ.copy()
+        if config_path:
+            env["GRAPHSHIELD_CONFIG"] = str(config_path)
+        self._proc = subprocess.Popen(
+            [sys.executable, "-m", "src.web.worker", "--serve", str(int(mem_mb))],
+            cwd=str(PROJECT_ROOT),
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,
+        )
+        self._mem_mb = mem_mb
+        self._cfg_path = config_path
+        return self._proc
+
+    def close(self) -> None:
+        if self._proc is not None:
+            _kill_process_tree(self._proc)
+            self._proc = None
+
+    def run(
+        self,
+        action: str,
+        file_path: str,
+        *,
+        arm: str,
+        triage_mode: str = "calibrated",
+        config_path: Optional[str] = None,
+        timeout_s: int = 180,
+        mem_mb: int = 4096,
+    ) -> Dict[str, Any]:
+        with self._lock:
+            proc = self._ensure_started(mem_mb=int(mem_mb), config_path=config_path)
+            work_dir = tempfile.mkdtemp(prefix="graphshield_worker_")
+            out_json = os.path.join(work_dir, "worker_out.json")
+            req_line = json.dumps({
+                "action": action,
+                "file_path": file_path,
+                "out_json": out_json,
+                "arm": arm,
+                "triage_mode": triage_mode,
+            })
+            line_box: list[str] = []
+
+            def _read_reply() -> None:
+                assert proc.stdout is not None
+                line_box.append(proc.stdout.readline())
+
+            try:
+                assert proc.stdin is not None
+                proc.stdin.write(req_line + "\n")
+                proc.stdin.flush()
+                t = threading.Thread(target=_read_reply, daemon=True)
+                t.start()
+                t.join(timeout=max(1, int(timeout_s)))
+                if t.is_alive():
+                    killed_pid = int(proc.pid)
+                    self.close()
+                    return {
+                        "status": "timeout",
+                        "killed_pid": killed_pid,
+                        "error_code": "SCAN_TIMEOUT",
+                        "error_reason": f"Warm analysis worker exceeded hard timeout of {timeout_s}s.",
+                    }
+                reply = line_box[0].strip() if line_box else ""
+                if not reply or not os.path.exists(out_json):
+                    rc = proc.poll()
+                    self.close()
+                    return {
+                        "status": "error",
+                        "returncode": int(rc if rc is not None else -1),
+                        "error_code": "WORKER_ERROR",
+                        "error_reason": f"Warm analysis worker exited unexpectedly (rc={rc}).",
+                    }
+                with open(out_json, "r", encoding="utf-8") as fh:
+                    payload = json.load(fh)
+                payload.setdefault("status", "ok")
+                return payload
+            except OSError as exc:
+                self.close()
+                return {
+                    "status": "error",
+                    "error_code": "WORKER_ERROR",
+                    "error_reason": f"Warm worker pipe failure: {exc}",
+                }
+            finally:
+                shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def _execute_action(pipe: Any, action: str, file_path: str, arm: str, triage_mode: str) -> Dict[str, Any]:
+    if action == "analyze":
+        res = pipe.analyze_binary(file_path, arm=arm, triage_mode=triage_mode)
+        return {"status": "ok", "result": res.__dict__, "scan_cache": _serialize_scan_cache(pipe, res.scan_id)}
+    if action == "explain":
+        return {"status": "ok", "result": pipe.explain_binary(file_path, arm=arm)}
+    raise ValueError(f"Unknown worker action: {action}")
+
+
+def _serve_loop(mem_mb: int) -> int:
+    _job_handle = apply_os_memory_limit(mem_mb)
+    ipc_in = sys.stdin
+    ipc_out = sys.stdout
+    # Redirect pipeline/library prints off stdout so IPC JSON lines never get corrupted.
+    sys.stdout = sys.stderr
+
+    from .config import WebAppConfig
+    from .pipeline import WebAnalysisPipeline
+
+    cfg = WebAppConfig.load()
+    pipe = WebAnalysisPipeline(cfg)
+
+    for raw in ipc_in:
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+            out_payload = _execute_action(
+                pipe,
+                str(req["action"]),
+                str(req["file_path"]),
+                str(req["arm"]),
+                str(req.get("triage_mode", "calibrated")),
+            )
+            with open(req["out_json"], "w", encoding="utf-8") as fh:
+                json.dump(out_payload, fh)
+            ipc_out.write('{"ok":true}\n')
+            ipc_out.flush()
+        except Exception as exc:
+            sys.stderr.write(f"[WarmWorkerError] {exc}\n")
+            ipc_out.write(json.dumps({"ok": False, "error": str(exc)}) + "\n")
+            ipc_out.flush()
+    return 0
+
+
 def _worker_main(argv: list[str]) -> int:
+    if len(argv) >= 3 and argv[1] == "--serve":
+        return _serve_loop(int(argv[2]))
     if len(argv) < 7:
         sys.stderr.write("Usage: python -m src.web.worker <analyze|explain> <file> <out_json> <arm> <mode> <mem_mb>\n")
         return 2
@@ -176,30 +354,7 @@ def _worker_main(argv: list[str]) -> int:
 
     cfg = WebAppConfig.load()
     pipe = WebAnalysisPipeline(cfg)
-
-    if action == "analyze":
-        res = pipe.analyze_binary(file_path, arm=arm, triage_mode=triage_mode)
-        scan_cache_out: Optional[Dict[str, Any]] = None
-        if res.scan_id:
-            with pipe._scan_cache_lock:
-                entry = pipe._scan_cache.get(res.scan_id)
-                if entry is not None:
-                    scan_cache_out = {
-                        "n_nodes": int(entry["n_nodes"]),
-                        "raw_nodes": entry["raw_nodes"],
-                        "in_deg": [int(v) for v in entry["in_deg"]],
-                        "out_deg": [int(v) for v in entry["out_deg"]],
-                        "mean_attn": [float(v) for v in entry["mean_attn"]],
-                        "norm_attn": [float(v) for v in entry["norm_attn"]],
-                        "x_struct": entry["x_struct"].tolist(),
-                    }
-        out_payload = {"status": "ok", "result": res.__dict__, "scan_cache": scan_cache_out}
-    elif action == "explain":
-        out_payload = {"status": "ok", "result": pipe.explain_binary(file_path, arm=arm)}
-    else:
-        sys.stderr.write(f"Unknown worker action: {action}\n")
-        return 2
-
+    out_payload = _execute_action(pipe, action, file_path, arm, triage_mode)
     with open(out_json, "w", encoding="utf-8") as fh:
         json.dump(out_payload, fh)
     return 0

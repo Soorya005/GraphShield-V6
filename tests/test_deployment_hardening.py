@@ -1,8 +1,9 @@
-"""Step 1 deployment hardening tests: subprocess isolation, timeout/OOM fallback, upload cap, cleanup, rate limit, structured logs, health."""
+"""Step 1 deployment hardening tests: warm/cold subprocess isolation, real timeout & OS memory kill, upload cap, cleanup, rate limit, structured logs, health."""
 from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
 import sys
 import tempfile
@@ -12,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import src.web.app as app_mod
-from src.web.worker import run_scan_subprocess
+from src.web.worker import PROJECT_ROOT, WarmWorkerClient, run_scan_subprocess
 
 
 @pytest.fixture(autouse=True)
@@ -31,6 +32,7 @@ def test_health_reports_hardening_settings():
     assert body["uptime_s"] >= 0.0
     h = body["hardening"]
     assert h["subprocess_isolation"] is True
+    assert h["warm_worker"] is True
     assert h["scan_timeout_s"] == 180
     assert h["worker_memory_cap_mb"] == 4096
     assert h["max_upload_size_mb"] == 50
@@ -47,7 +49,6 @@ def test_rate_limit_and_structured_logging(caplog, monkeypatch):
     client = TestClient(app_mod.app)
 
     with caplog.at_level(logging.INFO, logger="graphshield.web"):
-        # First 2 hit validation (400), 3rd must hit 429 rate limit with Retry-After
         r1 = client.post("/api/analyze", data={"arm": "reduced"})
         r2 = client.post("/api/analyze", data={"arm": "reduced"})
         r3 = client.post("/api/analyze", data={"arm": "reduced"})
@@ -62,7 +63,7 @@ def test_rate_limit_and_structured_logging(caplog, monkeypatch):
     assert any(e.get("event") == "rate_limited" for e in events)
 
 
-def test_upload_cleanup_on_success_and_oversize(tmp_path: Path, monkeypatch):
+def test_upload_cleanup_on_success_and_oversize(monkeypatch):
     tmp_root = Path(tempfile.gettempdir())
     before = {p.name for p in tmp_root.glob("graphshield_*")}
 
@@ -88,21 +89,8 @@ def test_upload_cleanup_on_success_and_oversize(tmp_path: Path, monkeypatch):
     assert after - before == set()
 
 
-def test_subprocess_timeout_and_crash_return_uncertain(monkeypatch):
-    tmp_root = Path(tempfile.gettempdir())
-    before = {p.name for p in tmp_root.glob("graphshield_*")}
-
-    # Real child process that sleeps past timeout to prove hard process kill + cleanup
-    real_popen = subprocess.Popen
-
-    def _sleeping_popen(cmd, **kwargs):
-        return real_popen([sys.executable, "-c", "import time; time.sleep(10)"], **kwargs)
-
-    monkeypatch.setattr("src.web.worker.subprocess.Popen", _sleeping_popen)
-    res_to = run_scan_subprocess("analyze", "dummy.exe", arm="reduced", timeout_s=1, mem_mb=512)
-    assert res_to["status"] == "timeout" and res_to["error_code"] == "SCAN_TIMEOUT"
-
-    # Simulated worker crash via FastAPI /api/analyze returns REVIEW (UNCERTAIN) + reason code
+def test_subprocess_crash_returns_uncertain(monkeypatch):
+    monkeypatch.setattr(app_mod.config.server, "warm_worker", False)
     monkeypatch.setattr(
         app_mod,
         "run_scan_subprocess",
@@ -121,5 +109,58 @@ def test_subprocess_timeout_and_crash_return_uncertain(monkeypatch):
     assert body["abstention_code"] == "WORKER_ERROR"
     assert "memory limit" in body["abstention_reason"]
 
+
+def test_real_subprocess_timeout_and_os_memory_limit_kill_unmocked():
+    """Real non-mocked verification on Windows/POSIX that timeout kills process tree and JobObject/RLIMIT enforces memory cap."""
+    tmp_root = Path(tempfile.gettempdir())
+    before = {p.name for p in tmp_root.glob("graphshield_*")}
+
+    # 1. Real unmocked worker timeout against a real binary (cold Python + PyTorch load exceeds 1s hard timeout)
+    target = Path(r"C:\Windows\Microsoft.NET\Framework\v4.0.30319\AddInProcess.exe")
+    if not target.exists():
+        target = PROJECT_ROOT / "tests" / "fixtures" / "pass_2.exe"
+    res_to = run_scan_subprocess("analyze", str(target), arm="reduced", timeout_s=1, mem_mb=4096)
+    assert res_to["status"] == "timeout"
+    assert res_to["error_code"] == "SCAN_TIMEOUT"
+    killed_pid = int(res_to["killed_pid"])
+    if sys.platform == "win32":
+        chk = subprocess.run(["tasklist", "/FI", f"PID eq {killed_pid}"], capture_output=True, text=True)
+        assert str(killed_pid) not in chk.stdout
+    else:
+        with pytest.raises(OSError):
+            os.kill(killed_pid, 0)
+
+    # 2. Real unmocked OS memory cap (64 MB JobObject/RLIMIT_AS) kills a runaway allocator child committing 128 MB
+    mem_script = (
+        "from src.web.worker import apply_os_memory_limit; "
+        "h = apply_os_memory_limit(64); "
+        "chunks = []; "
+        "\nfor _ in range(128):\n"
+        "    b = bytearray(1024 * 1024); b[0] = 1; b[-1] = 1; chunks.append(b)\n"
+    )
+    run_mem = subprocess.run(
+        [sys.executable, "-c", mem_script],
+        cwd=str(PROJECT_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert run_mem.returncode != 0
+
     after = {p.name for p in tmp_root.glob("graphshield_*")}
     assert after - before == set()
+
+
+def test_warm_worker_reuses_process_across_scans(tmp_path: Path):
+    f = tmp_path / "stub.txt"
+    f.write_text("not a pe", encoding="utf-8")
+    ww = WarmWorkerClient()
+    try:
+        r1 = ww.run("analyze", str(f), arm="reduced", timeout_s=60, mem_mb=4096)
+        pid1 = ww._proc.pid if ww._proc else None
+        r2 = ww.run("analyze", str(f), arm="reduced", timeout_s=60, mem_mb=4096)
+        pid2 = ww._proc.pid if ww._proc else None
+        assert r1["status"] == "ok" and r2["status"] == "ok"
+        assert pid1 is not None and pid1 == pid2
+    finally:
+        ww.close()

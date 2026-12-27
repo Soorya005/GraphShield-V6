@@ -7,6 +7,7 @@ calibrated abstention, isolated subprocess execution, rate limiting, and structu
 
 from __future__ import annotations
 
+import atexit
 import json
 import logging
 import math
@@ -29,7 +30,7 @@ from fastapi.staticfiles import StaticFiles
 from .bundle import sanitize_filename
 from .config import WebAppConfig
 from .pipeline import AnalysisResult, WebAnalysisPipeline
-from .worker import run_scan_subprocess
+from .worker import WarmWorkerClient, run_scan_subprocess
 
 _START_MONO = time.monotonic()
 
@@ -74,6 +75,8 @@ class SlidingWindowRateLimiter:
 
 
 rate_limiter = SlidingWindowRateLimiter()
+warm_worker = WarmWorkerClient()
+atexit.register(warm_worker.close)
 
 app = FastAPI(
     title="GraphShield Malware Analysis Service",
@@ -172,6 +175,7 @@ def health_check():
         },
         "hardening": {
             "subprocess_isolation": bool(config.server.isolate_analysis_subprocess),
+            "warm_worker": bool(config.server.warm_worker),
             "scan_timeout_s": int(config.server.scan_timeout_s),
             "worker_memory_cap_mb": int(config.server.worker_memory_cap_mb),
             "max_upload_size_mb": float(config.server.max_upload_size_mb),
@@ -424,6 +428,18 @@ def _store_worker_scan_cache(scan_id: str, cache_raw: Optional[Dict[str, Any]]) 
     )
 
 
+def _dispatch_worker(action: str, target_path: str, *, arm: str, triage_mode: str = "calibrated") -> Dict[str, Any]:
+    runner = warm_worker.run if config.server.warm_worker else run_scan_subprocess
+    return runner(
+        action,
+        target_path,
+        arm=arm,
+        triage_mode=triage_mode,
+        timeout_s=int(config.server.scan_timeout_s),
+        mem_mb=int(config.server.worker_memory_cap_mb),
+    )
+
+
 @app.post("/api/analyze")
 async def analyze_file(
     request: Request,
@@ -441,14 +457,7 @@ async def analyze_file(
         chosen_mode = _validate_triage_mode(mode)
         target_path, temp_dir = _resolve_upload_or_sample(file, sample_id, "graphshield_upload_", request=request)
         if config.server.isolate_analysis_subprocess:
-            wp = run_scan_subprocess(
-                "analyze",
-                target_path,
-                arm=chosen_arm,
-                triage_mode=chosen_mode,
-                timeout_s=int(config.server.scan_timeout_s),
-                mem_mb=int(config.server.worker_memory_cap_mb),
-            )
+            wp = _dispatch_worker("analyze", target_path, arm=chosen_arm, triage_mode=chosen_mode)
             if wp.get("status") == "ok":
                 body = wp["result"]
                 _store_worker_scan_cache(str(body.get("scan_id") or ""), wp.get("scan_cache"))
@@ -502,14 +511,7 @@ async def explain_file(
         chosen_arm = _validate_arm(arm)
         target_path, temp_dir = _resolve_upload_or_sample(file, sample_id, "graphshield_explain_", request=request)
         if config.server.isolate_analysis_subprocess:
-            wp = run_scan_subprocess(
-                "explain",
-                target_path,
-                arm=chosen_arm,
-                triage_mode="calibrated",
-                timeout_s=int(config.server.scan_timeout_s),
-                mem_mb=int(config.server.worker_memory_cap_mb),
-            )
+            wp = _dispatch_worker("explain", target_path, arm=chosen_arm, triage_mode="calibrated")
             if wp.get("status") == "ok":
                 body = wp["result"]
             else:

@@ -5,6 +5,7 @@
     "max_upload_size_mb": 50,
     "debug": false,
     "isolate_analysis_subprocess": true,
+    "warm_worker": true,
     "scan_timeout_s": 180,
     "worker_memory_cap_mb": 4096,
     "rate_limit_requests": 30,
