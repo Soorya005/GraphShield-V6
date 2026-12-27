@@ -122,6 +122,7 @@ def test_pipeline_opt_in_upx_unpack(tmp_path: Path, monkeypatch):
         }
 
     monkeypatch.setattr("src.web.pipeline.extract_and_featurize", _fake_extract)
+    monkeypatch.setattr("src.web.specialists.extract_and_featurize", _fake_extract)
     res = pipe_opt.analyze_binary(str(packed_pe))
     assert res.decision == "PREDICTED"
     assert "UPX_UNPACKED_STATIC" in res.warnings

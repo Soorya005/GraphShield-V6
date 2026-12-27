@@ -36,7 +36,7 @@ from src.models.upx_unpacker import is_upx_candidate, safe_upx_unpack
 from .bundle import VersionedBundle, extract_and_featurize, predict_ensemble_with_attention
 from .cfg_viz import build_cfg_explainability
 from .config import WebAppConfig
-from .specialists import DllSpecialist, DotNetSpecialist
+from .specialists import DllSpecialist, DotNetSpecialist, NativeCapstoneSpecialist
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -97,6 +97,7 @@ class WebAnalysisPipeline:
         self.explainers: Dict[str, GraphShieldExplainer] = {}
         self.dotnet_specialist: Optional[DotNetSpecialist] = None
         self.dll_specialist: Optional[DllSpecialist] = None
+        self.native_capstone: Optional[NativeCapstoneSpecialist] = None
         self._result_cache: OrderedDict[Tuple[str, str, str, str], Tuple[float, AnalysisResult]] = OrderedDict()
         self._scan_cache: OrderedDict[str, Dict[str, Any]] = OrderedDict()
         self._scan_cache_lock = threading.Lock()
@@ -154,6 +155,12 @@ class WebAnalysisPipeline:
                 self.dll_specialist = DllSpecialist.load(dl_dir, scr.dll_thresholds, device=device)
                 if self.dll_specialist is not None:
                     print(f"[GraphShield Pipeline] Loaded {self.dll_specialist.version} from {dl_dir}")
+        if scr.enable_native_capstone:
+            nc_dir = self._resolve_path(scr.native_capstone_dir)
+            if nc_dir is not None:
+                self.native_capstone = NativeCapstoneSpecialist.load(nc_dir, device=device)
+                if self.native_capstone is not None:
+                    print(f"[GraphShield Pipeline] Loaded {self.native_capstone.version} from {nc_dir}")
 
     def _purge_expired_scans_locked(self, now: float) -> None:
         expired = [k for k, v in self._scan_cache.items() if (now - v["created_at"]) > SCAN_CACHE_TTL_S]
@@ -409,6 +416,8 @@ class WebAnalysisPipeline:
             return self.dotnet_specialist
         if bool(pe_info.get("is_dll", False)) and str(pe_info.get("arch_key", "")) == "x86" and self.dll_specialist is not None:
             return self.dll_specialist
+        if not is_dotnet and not is_mixed_mode and not bool(pe_info.get("is_dll", False)) and self.native_capstone is not None:
+            return self.native_capstone
         return None
 
     @staticmethod
@@ -490,6 +499,7 @@ class WebAnalysisPipeline:
             bundle.version,
             getattr(self.dotnet_specialist, "version", ""),
             getattr(self.dll_specialist, "version", ""),
+            getattr(self.native_capstone, "version", ""),
             triage_mode,
         )
         if provided_graph is None and sha256:
@@ -540,6 +550,8 @@ class WebAnalysisPipeline:
             if abstain_res is not None:
                 return abstain_res
             specialist = self._select_specialist(pe_info)
+            if specialist is self.native_capstone and self._find_cached_cfg(p, sha256=sha256)[0] is not None:
+                specialist = None
             is_dotnet = bool(pe_info.get("is_dotnet", False))
             is_mixed_mode = bool(pe_info.get("is_mixed_mode", False))
             arch_key = str(pe_info.get("arch_key", "unsupported"))
@@ -570,7 +582,11 @@ class WebAnalysisPipeline:
                 extra_warnings.append(
                     f"DOTNET_CIL_EXTRACTED ({angr_time_s}s)"
                     if specialist is self.dotnet_specialist
-                    else f"DLL_CAPSTONE_EXTRACTED ({angr_time_s}s)"
+                    else (
+                        f"NATIVE_CAPSTONE_EXTRACTED ({angr_time_s}s)"
+                        if specialist is self.native_capstone
+                        else f"DLL_CAPSTONE_EXTRACTED ({angr_time_s}s)"
+                    )
                 )
             else:
                 cached_cfg, is_red = self._find_cached_cfg(analysis_path, sha256=cfg_sha)
@@ -637,9 +653,13 @@ class WebAnalysisPipeline:
         t_mod0 = time.perf_counter()
         active_bundle = specialist.bundle if specialist is not None else bundle
         pred = (
-            specialist.score(x, edge_index)
-            if specialist is not None
-            else predict_ensemble_with_attention(bundle, x, edge_index)
+            specialist.score_for_arch(x, edge_index, arch_key)
+            if specialist is self.native_capstone
+            else (
+                specialist.score(x, edge_index)
+                if specialist is not None
+                else predict_ensemble_with_attention(bundle, x, edge_index)
+            )
         )
         z0 = pred["mean_z0"]
         z1 = pred["mean_z1"]
@@ -757,6 +777,8 @@ class WebAnalysisPipeline:
                     "abstention_code": abstain_res.abstention_code,
                 }
             specialist = self._select_specialist(pe_info)
+            if specialist is self.native_capstone and self._find_cached_cfg(p, sha256=sha256)[0] is not None:
+                specialist = None
             if specialist is not None:
                 import torch
                 if isinstance(specialist.bundle.model, torch.nn.Identity):

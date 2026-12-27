@@ -174,7 +174,7 @@ def test_fastapi_endpoints_in_process(tmp_path: Path):
     assert h["status"] == "healthy" and h["version"] == "6.0.0"
     assert h["ensemble_sizes"]["reduced_arm"] == 3
     assert h["spread_cutoffs_by_arch"] == {"x86": None, "x64": 4.0}
-    assert h["specialists"] == {"dotnet": True, "dll": True, "unpack_upx": True}
+    assert h["specialists"] == {"native_capstone": True, "dotnet": True, "dll": True, "unpack_upx": True}
     assert "original_arm" not in h["loaded_models"]
 
     # Client validation errors must return 400/404, not 500

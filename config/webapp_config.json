@@ -91,8 +91,10 @@
     "show_unseen_family_notice": true,
     "enable_dotnet_specialist": true,
     "enable_dll_specialist": true,
+    "enable_native_capstone": true,
     "dotnet_model_dir": "models_v7_proto/dotnet_v7_1",
     "dll_model_dir": "models_v7_proto/dll_v7_1",
+    "native_capstone_dir": "models_v7_native",
     "dotnet_thresholds": { "low": -1.5304, "high": 0.8776 },
     "dll_thresholds": { "low": -1.1805, "high": 1.8358 }
   },

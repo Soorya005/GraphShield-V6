@@ -203,3 +203,65 @@ class DllSpecialist(_HybridSpecialist):
             err_label="Capstone DLL CFG extraction",
             device=device,
         )
+
+
+class NativeCapstoneSpecialist(_HybridSpecialist):
+    """Unified Capstone CFG + v7.1 native hybrid (3-hop GNN + RF + regularized HGBT)."""
+
+    blend_weights_by_arch: Dict[str, Tuple[float, float, float]] = {
+        "x86": (0.5, 0.25, 0.25),
+        "x64": (0.0, 0.75, 0.25),
+    }
+
+    @classmethod
+    def load(cls, model_dir: Path, device: str = "cpu") -> Optional[NativeCapstoneSpecialist]:
+        meta_p = model_dir / "v7_native_meta.json"
+        if not meta_p.exists():
+            return None
+        import json
+        meta = json.loads(meta_p.read_text(encoding="utf-8"))
+        thr_by_arch = meta.get("thresholds_by_arch", {})
+        inst = cls._load_hybrid(
+            model_dir=model_dir,
+            prefix="native",
+            version=str(meta.get("version", "v7.1-capstone-hybrid")),
+            thresholds=thr_by_arch.get("x86", {"low": -3.4036, "high": 3.188}),
+            extract_fn=lambda fp: extract_capstone_cfg(fp, seed_exports=True),
+            err_code="CAPSTONE_ERROR",
+            err_label="Capstone native CFG extraction",
+            device=device,
+        )
+        if inst is None:
+            return None
+        inst.bundle.thresholds_by_arch = {
+            "x86": {"low": float(thr_by_arch["x86"]["low"]), "high": float(thr_by_arch["x86"]["high"])},
+            "x64": {"low": float(thr_by_arch["x64"]["low"]), "high": float(thr_by_arch["x64"]["high"])},
+        }
+        inst.bundle.spread_cutoffs_by_arch = {
+            "x86": thr_by_arch["x86"].get("spread_cutoff"),
+            "x64": thr_by_arch["x64"].get("spread_cutoff"),
+        }
+        bw = meta.get("blend_weights_by_arch") or {}
+        inst.blend_weights_by_arch = {
+            k: (float(v[0]), float(v[1]), float(v[2])) for k, v in bw.items() if len(v) == 3
+        } or {"x86": (0.5, 0.25, 0.25), "x64": (0.0, 0.75, 0.25)}
+        return inst
+
+    def score_for_arch(self, x: np.ndarray, edge_index: np.ndarray, arch_key: str) -> Dict[str, Any]:
+        pred = predict_ensemble_with_attention(self.bundle, x, edge_index)
+        dz_gnn = float(pred["mean_delta_z"])
+        x91 = _pool_91d(x, edge_index)
+        dz_rf = float(self.rf.predict_logit(x91)[0])
+        dz_gb = float(self.gbdt.predict_logit(x91)[0]) if self.gbdt is not None else dz_rf
+        w_gnn, w_rf, w_gb = self.blend_weights_by_arch.get(arch_key, (0.5, 0.25, 0.25))
+        delta_z = w_gnn * dz_gnn + w_rf * dz_rf + w_gb * dz_gb
+        p_mal = float(1.0 / (1.0 + np.exp(-np.clip(delta_z, -60.0, 60.0))))
+        return {
+            "mean_z0": round(-0.5 * delta_z, 4),
+            "mean_z1": round(0.5 * delta_z, 4),
+            "mean_delta_z": delta_z,
+            "seed_delta_zs": [round(dz_gnn, 4), round(dz_rf, 4), round(dz_gb, 4)],
+            "mean_p_mal": p_mal,
+            "mean_p_ben": 1.0 - p_mal,
+            "mean_attention": pred["mean_attention"],
+        }

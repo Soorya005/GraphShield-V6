@@ -65,8 +65,10 @@ class ScreeningConfig:
     unpack_upx: bool = True
     enable_dotnet_specialist: bool = True
     enable_dll_specialist: bool = True
+    enable_native_capstone: bool = True
     dotnet_model_dir: str = "models_v7_proto/dotnet_v7_1"
     dll_model_dir: str = "models_v7_proto/dll_v7_1"
+    native_capstone_dir: str = "models_v7_native"
     dotnet_thresholds: Dict[str, float] = field(
         default_factory=lambda: {"low": -1.5304, "high": 0.8776}
     )

@@ -64,6 +64,7 @@ def health_check():
         "loaded_models": loaded_arms,
         "ensemble_sizes": {k: len(b.ensemble_models) for k, b in pipeline.bundles.items()},
         "specialists": {
+            "native_capstone": pipeline.native_capstone is not None,
             "dotnet": pipeline.dotnet_specialist is not None,
             "dll": pipeline.dll_specialist is not None,
             "unpack_upx": bool(config.screening.unpack_upx),
