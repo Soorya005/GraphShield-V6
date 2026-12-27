@@ -65,7 +65,8 @@ class ScreeningConfig:
     unpack_upx: bool = True
     enable_dotnet_specialist: bool = True
     enable_dll_specialist: bool = True
-    enable_native_capstone: bool = True
+    enable_native_capstone: bool = False
+    native_benign_to_review: bool = True
     dotnet_model_dir: str = "models_v7_proto/dotnet_v7_1"
     dll_model_dir: str = "models_v7_proto/dll_v7_1"
     native_capstone_dir: str = "models_v7_native"

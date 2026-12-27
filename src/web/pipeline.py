@@ -432,17 +432,6 @@ class WebAnalysisPipeline:
         seed_delta_zs: List[float],
         triage_mode: str,
     ) -> Tuple[str, List[str], float, float, float, List[str]]:
-        if triage_mode == "direct":
-            verdict = "MALWARE" if delta_z >= 0.0 else "BENIGN"
-            conf = p_malware if verdict == "MALWARE" else p_benign
-            return (
-                verdict,
-                [],
-                0.0,
-                0.0,
-                conf,
-                ["Direct model mode (delta_z >= 0; no REVIEW or toolchain overrides)."],
-            )
         thr_pair = bundle.thresholds_by_arch.get(arch_key, bundle.thresholds_by_arch["x64"])
         verdict, review_reasons = bundle.triage_from_logits(
             delta_z=delta_z,
@@ -460,8 +449,8 @@ class WebAnalysisPipeline:
         provided_graph: Optional[Tuple[np.ndarray, np.ndarray]] = None,
         triage_mode: str = "calibrated",
     ) -> AnalysisResult:
-        if triage_mode not in ("calibrated", "direct"):
-            raise ValueError(f"Unsupported triage_mode '{triage_mode}'; use 'calibrated' or 'direct'.")
+        if triage_mode != "calibrated":
+            raise ValueError(f"Unsupported triage_mode '{triage_mode}'; direct mode is closed, use 'calibrated'.")
         with self._job_lock:
             return self._analyze_binary_locked(
                 file_path, arm=arm, provided_graph=provided_graph, triage_mode=triage_mode
@@ -550,7 +539,7 @@ class WebAnalysisPipeline:
             if abstain_res is not None:
                 return abstain_res
             specialist = self._select_specialist(pe_info)
-            if specialist is self.native_capstone and self._find_cached_cfg(p, sha256=sha256)[0] is not None:
+            if specialist is not None and specialist is self.native_capstone and self._find_cached_cfg(p, sha256=sha256)[0] is not None:
                 specialist = None
             is_dotnet = bool(pe_info.get("is_dotnet", False))
             is_mixed_mode = bool(pe_info.get("is_mixed_mode", False))
@@ -654,7 +643,7 @@ class WebAnalysisPipeline:
         active_bundle = specialist.bundle if specialist is not None else bundle
         pred = (
             specialist.score_for_arch(x, edge_index, arch_key)
-            if specialist is self.native_capstone
+            if specialist is not None and specialist is self.native_capstone
             else (
                 specialist.score(x, edge_index)
                 if specialist is not None
@@ -681,6 +670,12 @@ class WebAnalysisPipeline:
             seed_delta_zs=pred["seed_delta_zs"],
             triage_mode=triage_mode,
         )
+        if specialist is None and triage_mode == "calibrated" and verdict == "BENIGN" and self.config.screening.native_benign_to_review:
+            verdict = "REVIEW"
+            review_reasons.append(
+                "Native .exe v6.0.0 safeguard: BENIGN verdicts route to REVIEW until OOD blind gates pass."
+            )
+            confidence = max(p_malware, p_benign)
         if triage_warnings:
             warnings.extend(triage_warnings)
         if arch_key == "x64" and specialist is None:
@@ -777,7 +772,7 @@ class WebAnalysisPipeline:
                     "abstention_code": abstain_res.abstention_code,
                 }
             specialist = self._select_specialist(pe_info)
-            if specialist is self.native_capstone and self._find_cached_cfg(p, sha256=sha256)[0] is not None:
+            if specialist is not None and specialist is self.native_capstone and self._find_cached_cfg(p, sha256=sha256)[0] is not None:
                 specialist = None
             if specialist is not None:
                 import torch

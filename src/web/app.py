@@ -251,8 +251,11 @@ def _validate_arm(arm: Optional[str]) -> str:
 
 def _validate_triage_mode(mode: Optional[str]) -> str:
     chosen = mode or "calibrated"
-    if chosen not in ("calibrated", "direct"):
-        raise HTTPException(status_code=400, detail=f"Unsupported mode '{chosen}'; use 'calibrated' or 'direct'.")
+    if chosen != "calibrated":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported mode '{chosen}'; direct mode is closed — use 'calibrated'.",
+        )
     return chosen
 
 

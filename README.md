@@ -9,10 +9,9 @@
 
 GraphShield is an end-to-end **static** malware-analysis research project for Windows Portable Executables (PEs). It builds Control-Flow Graphs (CFGs) without executing samples, reduces them with Pseudo-Complete Component (PCC) compression, extracts pure-graph node features, and classifies binaries with GraphSAGE-family GNNs and pure-graph GBDT/RF hybrids. A calibrated 3-zone triage layer (`BENIGN` / `REVIEW` / `MALWARE`) abstains or routes uncertain inputs to review instead of forcing a binary verdict.
 
-> **Current deployment status (2026-12-21):**
-> - The **live web application** (`config/webapp_config.json`, `models_v5/`) runs the frozen **`v5.1.0`** 3-seed native-PE ensemble (`src/web/`).
-> - **v6.0.0** (native 3-hop GNN + 91D GBDT hybrid) and **v7 / v7.1** multi-track research prototypes (fast Capstone CFG, `.DLL`, `.NET` CIL) are trained and evaluated offline under `models_v6/`, `models_v7_proto/`, and `outputs_v6/`. They are **not yet wired into the web pipeline**.
-> - **v7.1 `.NET` CIL specialist** is the latest trained model: blind 2026-fold ROC-AUC improved from `0.6327` (`v7.0`) to **`0.9893`** (`v7.1`).
+> **Current deployment status (2026-12-27):**
+> - The **live web application** (`config/webapp_config.json`, `src/web/`) runs **`v6.0.0`** (`angr` 3-seed GNN, `models_v6/`, with calibrated native `.exe` `BENIGN` verdicts routed to **`REVIEW`** as a false-clearance safeguard; `enable_native_capstone: false`), plus static `unpack_upx: true` and the **`v7.1` `.NET` CIL** and **strictly `x86`-only `v7.1` `.DLL`** specialists.
+> - **`v7.1` Native `.exe` Capstone Hybrid** (`models_v7_native/`, `outputs_v7/`) remains **held offline (not deployed)**: on an untouched 3rd-source single-shot blind test (`n = 152`: `82` benign + `70` unseen 2026 `MalwareBazaar` native `.exe`s), it achieved **`0/82` FPs (`0.00%` AccFPR, `0.8613` AUC)** but failed coverage (`17.76%`) and malware detection (`2 MALWARE / 65 REVIEW / 3 BENIGN`, `22.86%` `@0` TPR; `Trees-only`: `0.8728` AUC, `24.34%` cov, `2 MALWARE / 59 REVIEW / 9 BENIGN`).
 
 ---
 
@@ -20,11 +19,11 @@ GraphShield is an end-to-end **static** malware-analysis research project for Wi
 
 | Track | Model / Artifact | Status | Headline result |
 |---|---|---|---|
-| **Native PE (x86/x64 EXE)** — deployed | `v5.1.0` — 3-seed Fold-0 `ImprovedGraphShield` + `TemperatureScaler`, 44-dim CFG features (12 structural + 32 SVD), `models_v5/` | **Deployed in web app** | Cross-fitted OOF 3-zone: `x86` 72.02% cov / 1.58% AccFPR / 95.48% AccTPR; `x64` 20.46% cov / 1.63% AccFPR / 95.70% AccTPR (wide CIs) |
-| **Native PE — pilot** | `v6.0.0` — 3-hop GNN + 91D pure-graph GBDT hybrid, `models_v6/` | Pilot, not deployed (`x64` coverage below 40% gate) | 5-fold OOF hybrid AUC **0.9412** (`x86` 0.9659 / `x64` 0.9066); Dike AUC 0.9961, 74.99% cov |
-| **`.NET` CIL** | `v7.1` specialist (`dotnet_gnn_3hop` + `rf_91d` + `reg_gbdt_91d` hybrid), `models_v7_proto/dotnet_v7_1/` | Prototype, not deployed | 5-fold CV AUC **0.9803**; sealed blind 2026 test AUC **0.9893**, BAcc 94.19%, 78.57% cov, 0.0% AccFPR; re-used 66-sample `.NET` draw AUC **0.6327 → 0.9895**; 75 third-party benign FPR `@0` **4.0%** (`v7.0`: 0.0%) |
-| **`.DLL`** | `v7` Capstone export-seeded specialist (`rf_91d` tree ensemble), `models_v7_proto/dll_v7/` | Prototype, `x86`-only gate required | 5-fold CV AUC **0.9681** (x86-only **0.9629**); blind Dike DLL malware **820/820 x86 (100% TPR)**, `x64` DLLs must go to `REVIEW` |
-| **Fast CFG extraction** | `v7` static `Capstone` (`skipdata=True`) extractor, `src/cfg/capstone_cfg.py` | Prototype (needs uniform v7 re-extraction) | Recovers **30/30** `angr` timeouts in median **3.49 s** (max 5.98 s) |
+| **Native PE (x86/x64 EXE)** — deployed | `v6.0.0` — 3-seed `ImprovedGraphShield` + `TemperatureScaler` (`models_v6/`), `angr` CFG + `unpack_upx: true` | **Deployed in web app** | 5-fold OOF AUC `x86` **0.9657** / `x64` **0.9004** (`20.54%` cross-fit `x64` cov); `external_test_v6` AUC **0.8747** (`x64` **0.8994**, `0/44` `x64` FPs) |
+| **Native PE — `v7.1` Capstone** | `v7.1-capstone-hybrid` (`train_native_capstone_v7.py`, `models_v7_native/`), uniform `Capstone` + PCC (`n = 3,218`), `1,104.1 KB` | **Held offline (failed blind promotion gates)** | Cross-fit OOF `x86` **0.9836** / `x64` **0.9072**; untouched 3rd-source blind (`n = 152`): AUC **0.8613** (`Trees` **0.8728**), **0/82 FPs**, but `17.76%` cov and `2/70` `MALWARE` |
+| **`.NET` CIL** | `v7.1` specialist (`dotnet_gnn_3hop` + `rf_91d` + `reg_gbdt_91d` hybrid), `models_v7_proto/dotnet_v7_1/` | **Deployed specialist (`src/web/`)** | 5-fold CV AUC **0.9803**; sealed blind 2026 test AUC **0.9893**, BAcc 94.19%, 78.57% cov, 0.0% AccFPR; re-used 66-sample `.NET` draw AUC **0.6327 → 0.9895**; 75 third-party benign FPR `@0` **4.0%** (`v7.0`: 0.0%) |
+| **`.DLL`** | `v7.1` `x86` Capstone export-seeded hybrid (`370.4 KB`), `models_v7_proto/dll_v7_1/` | **Deployed specialist (`x86`-only; `x64` -> `REVIEW`)** | 5-fold CV AUC **0.9535**; blind code-bearing `x86` benign **44 BENIGN / 14 REVIEW / 0 MALWARE**; unseen Dike `x86` malware DLL **149/150 `MALWARE` (`100%` `@0` TPR)** |
+| **Fast CFG extraction** | `v7` static `Capstone` (`skipdata=True`) extractor, `src/cfg/capstone_cfg.py` | Active in `v7.1` `.DLL` & `v7.1` native offline | Recovers **30/30** `angr` timeouts in median **3.49 s** (max 5.98 s) |
 
 ---
 

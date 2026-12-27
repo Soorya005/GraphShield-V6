@@ -615,7 +615,7 @@ function renderAnalysisError(label, message) {
 
 async function analyzeTarget({ sampleId = null, file = null }) {
   const arm = document.getElementById("arm-select").value || "reduced";
-  const mode = (document.getElementById("triage-mode-select")?.value) || "direct";
+  const mode = (document.getElementById("triage-mode-select")?.value) || "calibrated";
   const label = file ? file.name : sampleId;
   currentTarget = { sampleId, file, arm };
   startScanModal(label);

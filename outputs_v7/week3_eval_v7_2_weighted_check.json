@@ -1,0 +1,144 @@
+{
+  "old_weighted": {
+    "n_train": 3218,
+    "rf_unreg_w": {
+      "auc_all": 0.8767,
+      "auc_x86": 0.8906,
+      "auc_x64": 0.8605,
+      "tp_at_4fp": 41,
+      "fp_at_4fp": 4,
+      "tpr_at_4fp": 0.5857,
+      "thr_at_4fp": -1.2327,
+      "tp_x86_at_4fp": 20,
+      "tp_x64_at_4fp": 21,
+      "tp_at_0": 11,
+      "fp_at_0": 0
+    },
+    "reg_gbdt_w": {
+      "auc_all": 0.8444,
+      "auc_x86": 0.8738,
+      "auc_x64": 0.8325,
+      "tp_at_4fp": 31,
+      "fp_at_4fp": 4,
+      "tpr_at_4fp": 0.4429,
+      "thr_at_4fp": -0.4149,
+      "tp_x86_at_4fp": 16,
+      "tp_x64_at_4fp": 15,
+      "tp_at_0": 27,
+      "fp_at_0": 2
+    },
+    "score_trees_eq_w": {
+      "auc_all": 0.8634,
+      "auc_x86": 0.8889,
+      "auc_x64": 0.8507,
+      "tp_at_4fp": 34,
+      "fp_at_4fp": 4,
+      "tpr_at_4fp": 0.4857,
+      "thr_at_4fp": -0.7666,
+      "tp_x86_at_4fp": 17,
+      "tp_x64_at_4fp": 17,
+      "tp_at_0": 20,
+      "fp_at_0": 2
+    },
+    "score_trees_v71w": {
+      "auc_all": 0.8674,
+      "auc_x86": 0.8889,
+      "auc_x64": 0.856,
+      "tp_at_4fp": 36,
+      "fp_at_4fp": 4,
+      "tpr_at_4fp": 0.5143,
+      "thr_at_4fp": -0.9839,
+      "tp_x86_at_4fp": 18,
+      "tp_x64_at_4fp": 18,
+      "tp_at_0": 19,
+      "fp_at_0": 2
+    },
+    "by_tc_auc_rf": {
+      "delphi_fpc": "0.4082 (n=14, b=7, m=7)",
+      "gcc_mingw": "0.7443 (n=19, b=11, m=8)",
+      "go_buildinfo": "0.9444 (n=31, b=22, m=9)",
+      "msvc_rich": "0.9407 (n=56, b=23, m=33)",
+      "non_rich_other": "0.9610 (n=18, b=7, m=11)",
+      "rust_msvc": "0.5000 (n=8, b=6, m=2)"
+    },
+    "by_tc_auc_eq": {
+      "delphi_fpc": "0.3469",
+      "gcc_mingw": "0.6250",
+      "go_buildinfo": "0.9545",
+      "msvc_rich": "0.9328",
+      "non_rich_other": "0.9481",
+      "rust_msvc": "0.5000"
+    }
+  },
+  "both_weighted": {
+    "n_train": 3498,
+    "rf_unreg_w": {
+      "auc_all": 0.9245,
+      "auc_x86": 0.9358,
+      "auc_x64": 0.917,
+      "tp_at_4fp": 44,
+      "fp_at_4fp": 4,
+      "tpr_at_4fp": 0.6286,
+      "thr_at_4fp": -0.8095,
+      "tp_x86_at_4fp": 21,
+      "tp_x64_at_4fp": 23,
+      "tp_at_0": 16,
+      "fp_at_0": 0
+    },
+    "reg_gbdt_w": {
+      "auc_all": 0.8564,
+      "auc_x86": 0.8299,
+      "auc_x64": 0.8847,
+      "tp_at_4fp": 35,
+      "fp_at_4fp": 4,
+      "tpr_at_4fp": 0.5,
+      "thr_at_4fp": 0.1873,
+      "tp_x86_at_4fp": 15,
+      "tp_x64_at_4fp": 20,
+      "tp_at_0": 41,
+      "fp_at_0": 4
+    },
+    "score_trees_eq_w": {
+      "auc_all": 0.8889,
+      "auc_x86": 0.8808,
+      "auc_x64": 0.8995,
+      "tp_at_4fp": 38,
+      "fp_at_4fp": 4,
+      "tpr_at_4fp": 0.5429,
+      "thr_at_4fp": -0.3193,
+      "tp_x86_at_4fp": 17,
+      "tp_x64_at_4fp": 21,
+      "tp_at_0": 31,
+      "fp_at_0": 1
+    },
+    "score_trees_v71w": {
+      "auc_all": 0.8967,
+      "auc_x86": 0.8808,
+      "auc_x64": 0.9105,
+      "tp_at_4fp": 41,
+      "fp_at_4fp": 4,
+      "tpr_at_4fp": 0.5857,
+      "thr_at_4fp": -0.498,
+      "tp_x86_at_4fp": 20,
+      "tp_x64_at_4fp": 21,
+      "tp_at_0": 29,
+      "fp_at_0": 0
+    },
+    "by_tc_auc_rf": {
+      "delphi_fpc": "0.6020 (n=14, b=7, m=7)",
+      "gcc_mingw": "0.6932 (n=19, b=11, m=8)",
+      "go_buildinfo": "0.9899 (n=31, b=22, m=9)",
+      "msvc_rich": "0.9552 (n=56, b=23, m=33)",
+      "non_rich_other": "0.9610 (n=18, b=7, m=11)",
+      "rust_msvc": "0.8333 (n=8, b=6, m=2)"
+    },
+    "by_tc_auc_eq": {
+      "delphi_fpc": "0.5510",
+      "gcc_mingw": "0.5909",
+      "go_buildinfo": "1.0000",
+      "msvc_rich": "0.9130",
+      "non_rich_other": "0.8442",
+      "rust_msvc": "1.0000"
+    }
+  }
+}

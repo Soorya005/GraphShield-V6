@@ -174,7 +174,7 @@ def test_fastapi_endpoints_in_process(tmp_path: Path):
     assert h["status"] == "healthy" and h["version"] == "6.0.0"
     assert h["ensemble_sizes"]["reduced_arm"] == 3
     assert h["spread_cutoffs_by_arch"] == {"x86": None, "x64": 4.0}
-    assert h["specialists"] == {"native_capstone": True, "dotnet": True, "dll": True, "unpack_upx": True}
+    assert h["specialists"] == {"native_capstone": False, "dotnet": True, "dll": True, "unpack_upx": True}
     assert "original_arm" not in h["loaded_models"]
 
     # Client validation errors must return 400/404, not 500
@@ -273,40 +273,22 @@ def test_security_regressions_cache_oversize_and_explain(tmp_path: Path, monkeyp
     assert ("sha_34", "reduced_arm", "v5.1.0", "calibrated") in pipe._result_cache
 
 
-def test_direct_vs_calibrated_triage_modes(tmp_path: Path):
+def test_direct_mode_closed_and_calibrated_enforced(tmp_path: Path):
     from fastapi.testclient import TestClient
     from src.web.app import app, pipeline
-    from src.web.pipeline import WebAnalysisPipeline
 
     client = TestClient(app)
     assert client.post("/api/analyze", data={"sample_id": "addinprocess", "arm": "reduced", "mode": "bogus"}).status_code == 400
+    assert client.post("/api/analyze", data={"sample_id": "addinprocess", "arm": "reduced", "mode": "direct"}).status_code == 400
 
-    v_ben = WebAnalysisPipeline._apply_triage(
-        pipeline.bundles["reduced_arm"],
-        delta_z=-1.2,
-        p_benign=0.77,
-        p_malware=0.23,
-        arch_key="x64",
-        toolchain_tag="gcc_mingw",
-        seed_delta_zs=[-4.0, 0.0, 0.4],
-        triage_mode="direct",
-    )
-    assert v_ben[0] == "BENIGN" and v_ben[1] == [] and v_ben[2] == 0.0 and v_ben[3] == 0.0
-
-    v_mal = WebAnalysisPipeline._apply_triage(
-        pipeline.bundles["reduced_arm"],
-        delta_z=0.5,
-        p_benign=0.38,
-        p_malware=0.62,
-        arch_key="x64",
-        toolchain_tag="gcc_mingw",
-        seed_delta_zs=[-1.0, 0.5, 2.0],
-        triage_mode="direct",
-    )
-    assert v_mal[0] == "MALWARE" and v_mal[1] == []
-
-    # Same binary cached separately for calibrated vs direct via FastAPI
     cfg_pe = _make_minimal_pe(tmp_path, machine=0x8664, is_dll=False, name="mode_demo.bin")
+    with pytest.raises(ValueError, match="direct mode is closed"):
+        pipeline.analyze_binary(
+            str(cfg_pe),
+            provided_graph=(np.zeros((3, 44), dtype=np.float32), np.array([[0, 1], [1, 2]], dtype=np.int64)),
+            triage_mode="direct",
+        )
+
     sha = hashlib.sha256(cfg_pe.read_bytes()).hexdigest().lower()
     sha_cfg_dir = Path("data_v3/reduced/benign")
     sha_cfg_dir.mkdir(parents=True, exist_ok=True)
@@ -318,14 +300,7 @@ def test_direct_vs_calibrated_triage_modes(tmp_path: Path):
             files={"file": ("mode_demo.bin", cfg_pe.read_bytes(), "application/octet-stream")},
             data={"arm": "reduced", "mode": "calibrated"},
         )
-        r_dir = client.post(
-            "/api/analyze",
-            files={"file": ("mode_demo.bin", cfg_pe.read_bytes(), "application/octet-stream")},
-            data={"arm": "reduced", "mode": "direct"},
-        )
-        assert r_cal.status_code == 200 and r_dir.status_code == 200
-        assert r_dir.json()["verdict"] in ("BENIGN", "MALWARE")
-        assert r_dir.json()["thresholds"] == {"arch": "x64", "low": 0.0, "high": 0.0}
+        assert r_cal.status_code == 200
         assert r_cal.json()["thresholds"] == {"arch": "x64", "low": -4.5818, "high": 3.8334}
     finally:
         sha_cfg_path.unlink(missing_ok=True)
@@ -390,3 +365,35 @@ def test_v7_specialists_and_portable_tree_parity(tmp_path: Path):
         assert exp_dll.status_code == 200
         assert exp_dll.json()["prediction_label"] in ("BENIGN", "MALWARE")
         assert len(exp_dll.json()["subgraph_nodes"]) > 0
+
+
+def test_native_benign_to_review_safeguard(tmp_path: Path, monkeypatch):
+    from src.web.pipeline import WebAnalysisPipeline
+    import src.web.pipeline as pipe_mod
+
+    cfg = WebAppConfig.load()
+    pipe = WebAnalysisPipeline(cfg)
+    assert pipe.native_capstone is None
+
+    pe = _make_minimal_pe(tmp_path, machine=0x8664, is_dll=False, name="native_safe.exe")
+    monkeypatch.setattr(
+        pipe_mod,
+        "predict_ensemble_with_attention",
+        lambda b, x, ei: {
+            "mean_z0": 3.0,
+            "mean_z1": -2.5,
+            "mean_delta_z": -5.5,
+            "seed_delta_zs": [-5.4, -5.5, -5.6],
+            "mean_p_ben": 0.99,
+            "mean_p_mal": 0.01,
+            "mean_attention": np.full(int(x.shape[0]), 1.0 / max(1, int(x.shape[0])), dtype=np.float32),
+        },
+    )
+    res_cal = pipe.analyze_binary(
+        str(pe),
+        provided_graph=(np.zeros((3, 44), dtype=np.float32), np.array([[0, 1], [1, 2]], dtype=np.int64)),
+        triage_mode="calibrated",
+    )
+    assert res_cal.bundle_version == "v6.0.0"
+    assert res_cal.verdict == "REVIEW"
+    assert any("Native .exe v6.0.0 safeguard" in r for r in res_cal.review_reasons)
