@@ -72,7 +72,8 @@ class ScreeningConfig:
     unpack_upx: bool = True
     enable_dotnet_specialist: bool = True
     enable_dll_specialist: bool = True
-    enable_native_capstone: bool = False
+    native_engine: str = "capstone"
+    enable_native_capstone: bool = True
     native_benign_to_review: bool = True
     dotnet_model_dir: str = "models_v7_proto/dotnet_v7_1"
     dll_model_dir: str = "models_v7_proto/dll_v7_1"
@@ -119,10 +120,13 @@ class WebAppConfig:
         for arm, m_data in data.get("models", {}).items():
             models[arm] = ModelConfig(**m_data)
 
+        scr = ScreeningConfig(**data.get("screening", {}))
+        if scr.native_engine not in ("capstone", "angr_v6"):
+            raise ValueError(f"Unsupported screening.native_engine '{scr.native_engine}'; expected 'capstone' or 'angr_v6'.")
         return cls(
             server=ServerConfig(**data.get("server", {})),
             models=models,
             inference=InferenceConfig(**data.get("inference", {})),
-            screening=ScreeningConfig(**data.get("screening", {})),
+            screening=scr,
             notices=data.get("notices", {}),
         )

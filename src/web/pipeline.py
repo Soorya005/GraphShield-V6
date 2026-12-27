@@ -155,7 +155,7 @@ class WebAnalysisPipeline:
                 self.dll_specialist = DllSpecialist.load(dl_dir, scr.dll_thresholds, device=device)
                 if self.dll_specialist is not None:
                     print(f"[GraphShield Pipeline] Loaded {self.dll_specialist.version} from {dl_dir}")
-        if scr.enable_native_capstone:
+        if scr.native_engine == "capstone" or (scr.enable_native_capstone and scr.native_engine != "angr_v6"):
             nc_dir = self._resolve_path(scr.native_capstone_dir)
             if nc_dir is not None:
                 self.native_capstone = NativeCapstoneSpecialist.load(nc_dir, device=device)
@@ -255,7 +255,7 @@ class WebAnalysisPipeline:
             filename=filename,
             arm_used=arm,
             decision="ABSTAINED",
-            verdict=None,
+            verdict="REVIEW",
             confidence=None,
             probability_malware=None,
             probability_benign=None,
@@ -670,10 +670,11 @@ class WebAnalysisPipeline:
             seed_delta_zs=pred["seed_delta_zs"],
             triage_mode=triage_mode,
         )
-        if specialist is None and triage_mode == "calibrated" and verdict == "BENIGN" and self.config.screening.native_benign_to_review:
+        is_native_exe = specialist is None or specialist is self.native_capstone
+        if is_native_exe and triage_mode == "calibrated" and verdict == "BENIGN" and self.config.screening.native_benign_to_review:
             verdict = "REVIEW"
             review_reasons.append(
-                "Native .exe v6.0.0 safeguard: BENIGN verdicts route to REVIEW until OOD blind gates pass."
+                f"Native .exe {active_bundle.version} safeguard: BENIGN verdicts route to REVIEW until Step 6 blind gates pass."
             )
             confidence = max(p_malware, p_benign)
         if triage_warnings:

@@ -174,7 +174,9 @@ def test_fastapi_endpoints_in_process(tmp_path: Path):
     assert h["status"] == "healthy" and h["version"] == "6.0.0"
     assert h["ensemble_sizes"]["reduced_arm"] == 3
     assert h["spread_cutoffs_by_arch"] == {"x86": None, "x64": 4.0}
-    assert h["specialists"] == {"native_capstone": False, "dotnet": True, "dll": True, "unpack_upx": True}
+    assert h["specialists"] == {"native_capstone": True, "dotnet": True, "dll": True, "unpack_upx": True}
+    assert h["hardening"]["native_engine"] == "capstone"
+    assert h["hardening"]["native_benign_to_review"] is True
     assert "original_arm" not in h["loaded_models"]
 
     # Client validation errors must return 400/404, not 500
@@ -371,29 +373,37 @@ def test_native_benign_to_review_safeguard(tmp_path: Path, monkeypatch):
     from src.web.pipeline import WebAnalysisPipeline
     import src.web.pipeline as pipe_mod
 
-    cfg = WebAppConfig.load()
-    pipe = WebAnalysisPipeline(cfg)
-    assert pipe.native_capstone is None
-
     pe = _make_minimal_pe(tmp_path, machine=0x8664, is_dll=False, name="native_safe.exe")
-    monkeypatch.setattr(
-        pipe_mod,
-        "predict_ensemble_with_attention",
-        lambda b, x, ei: {
-            "mean_z0": 3.0,
-            "mean_z1": -2.5,
-            "mean_delta_z": -5.5,
-            "seed_delta_zs": [-5.4, -5.5, -5.6],
-            "mean_p_ben": 0.99,
-            "mean_p_mal": 0.01,
-            "mean_attention": np.full(int(x.shape[0]), 1.0 / max(1, int(x.shape[0])), dtype=np.float32),
-        },
-    )
-    res_cal = pipe.analyze_binary(
-        str(pe),
-        provided_graph=(np.zeros((3, 44), dtype=np.float32), np.array([[0, 1], [1, 2]], dtype=np.int64)),
-        triage_mode="calibrated",
-    )
+    fake_graph = (np.zeros((3, 44), dtype=np.float32), np.array([[0, 1], [1, 2]], dtype=np.int64))
+    fake_pred = {
+        "mean_z0": 3.0,
+        "mean_z1": -2.5,
+        "mean_delta_z": -5.5,
+        "seed_delta_zs": [-5.4, -5.5, -5.6],
+        "mean_p_ben": 0.99,
+        "mean_p_mal": 0.01,
+        "mean_attention": np.full(3, 1.0 / 3.0, dtype=np.float32),
+    }
+
+    # 1. Default native_engine == "capstone" routes through v7.1-capstone-hybrid with BENIGN -> REVIEW
+    cfg_cap = WebAppConfig.load()
+    assert cfg_cap.screening.native_engine == "capstone" and cfg_cap.screening.native_benign_to_review is True
+    pipe_cap = WebAnalysisPipeline(cfg_cap)
+    assert pipe_cap.native_capstone is not None
+    monkeypatch.setattr(pipe_cap.native_capstone, "score_for_arch", lambda x, ei, ak: fake_pred)
+    res_cap = pipe_cap.analyze_binary(str(pe), provided_graph=fake_graph, triage_mode="calibrated")
+    assert res_cap.bundle_version == "v7.1-capstone-hybrid"
+    assert res_cap.verdict == "REVIEW"
+    assert any("safeguard" in r for r in res_cap.review_reasons)
+
+    # 2. Fallback native_engine == "angr_v6" disables native_capstone and keeps v6.0.0 BENIGN -> REVIEW
+    cfg_v6 = WebAppConfig.load()
+    cfg_v6.screening.native_engine = "angr_v6"
+    cfg_v6.screening.enable_native_capstone = False
+    pipe_v6 = WebAnalysisPipeline(cfg_v6)
+    assert pipe_v6.native_capstone is None
+    monkeypatch.setattr(pipe_mod, "predict_ensemble_with_attention", lambda b, x, ei: fake_pred)
+    res_cal = pipe_v6.analyze_binary(str(pe), provided_graph=fake_graph, triage_mode="calibrated")
     assert res_cal.bundle_version == "v6.0.0"
     assert res_cal.verdict == "REVIEW"
-    assert any("Native .exe v6.0.0 safeguard" in r for r in res_cal.review_reasons)
+    assert any("safeguard" in r for r in res_cal.review_reasons)

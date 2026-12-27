@@ -182,6 +182,7 @@ def health_check():
             "rate_limit_requests": int(config.server.rate_limit_requests),
             "rate_limit_window_s": int(config.server.rate_limit_window_s),
             "native_benign_to_review": bool(config.screening.native_benign_to_review),
+            "native_engine": str(config.screening.native_engine),
             "log_format": str(config.server.log_format),
         },
         "device": config.inference.device,
