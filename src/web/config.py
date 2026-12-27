@@ -30,8 +30,14 @@ class ModelConfig:
 class ServerConfig:
     host: str = "127.0.0.1"
     port: int = 8000
-    max_upload_size_mb: int = 50
+    max_upload_size_mb: float = 50
     debug: bool = False
+    isolate_analysis_subprocess: bool = True
+    scan_timeout_s: int = 180
+    worker_memory_cap_mb: int = 4096
+    rate_limit_requests: int = 30
+    rate_limit_window_s: int = 60
+    log_format: str = "json"
 
 
 @dataclass

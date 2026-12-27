@@ -12,8 +12,8 @@ angr runs in WSL2 (angr==9.2.213, capstone==5.0.6). Do not upgrade angr.
 2. Commit any split/manifest change BEFORE the training run that uses it.
 3. Single-use holdouts: never tune on holdout_x64_benign_fpr,
    holdout_v2_third_party, sealed_*, or holdout_v3_toolchain.
-4. No raw-PE features as model inputs (Rich Header, imports, entropy are INFO
-   and routing/abstain only).
+4. No raw-PE features as model inputs in the **core graph model** (`Capstone CFG -> PCC -> ImprovedGraphShield` stays strictly graph-only).
+   **Documented Exception (2026-12-27):** Auxiliary branches *around* the core graph classifier (tree models on graph features, GNN-embedding stacking, PE header/import/section-entropy features, hash reputation, Authenticode, and YARA) are permitted an explicit Ground Rule 4 exception; they must never replace the core graph model in the verdict path.
 5. Do not change CFGFast knobs in src/web/bundle.py. Live extraction stays
    CFGFast(normalize=True, data_references=True, resolve_indirect_jumps=True).
    Do not change timeouts (60s x86 / 120s x64).

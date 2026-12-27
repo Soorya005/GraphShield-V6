@@ -2,18 +2,26 @@
 GraphShield Web Application Server (FastAPI)
 ==============================================
 Provides REST endpoints and interactive UI for malware classification,
-calibrated abstention, and out-of-distribution warnings.
+calibrated abstention, isolated subprocess execution, rate limiting, and structured logging.
 """
 
 from __future__ import annotations
 
+import json
+import logging
+import math
 import os
 import shutil
 import tempfile
+import threading
+import time
+import uuid
+from collections import defaultdict, deque
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Deque, Dict, Optional, Tuple
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+import numpy as np
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -21,6 +29,51 @@ from fastapi.staticfiles import StaticFiles
 from .bundle import sanitize_filename
 from .config import WebAppConfig
 from .pipeline import AnalysisResult, WebAnalysisPipeline
+from .worker import run_scan_subprocess
+
+_START_MONO = time.monotonic()
+
+logger = logging.getLogger("graphshield.web")
+if not logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(message)s"))
+    logger.addHandler(_handler)
+logger.setLevel(logging.INFO)
+
+
+def _log_event(event: str, level: int = logging.INFO, **fields: Any) -> None:
+    record = {"ts": round(time.time(), 3), "event": event, **fields}
+    logger.log(level, json.dumps(record, default=str))
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe in-memory per-client sliding-window rate limiter."""
+
+    def __init__(self) -> None:
+        self._hits: Dict[str, Deque[float]] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def check(self, client_key: str, max_requests: int, window_s: int) -> Tuple[bool, int]:
+        if max_requests <= 0 or window_s <= 0:
+            return True, 0
+        now = time.monotonic()
+        cutoff = now - float(window_s)
+        with self._lock:
+            q = self._hits[client_key]
+            while q and q[0] <= cutoff:
+                q.popleft()
+            if len(q) >= max_requests:
+                retry_after = max(1, int(math.ceil(q[0] + float(window_s) - now)))
+                return False, retry_after
+            q.append(now)
+            return True, 0
+
+    def reset(self) -> None:
+        with self._lock:
+            self._hits.clear()
+
+
+rate_limiter = SlidingWindowRateLimiter()
 
 app = FastAPI(
     title="GraphShield Malware Analysis Service",
@@ -46,6 +99,53 @@ if static_dir.exists():
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
 
+@app.middleware("http")
+async def structured_logging_middleware(request: Request, call_next):
+    req_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
+    request.state.request_id = req_id
+    t0 = time.perf_counter()
+    client_ip = request.client.host if request.client else "unknown"
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        response.headers["X-Request-ID"] = req_id
+        return response
+    finally:
+        _log_event(
+            "http_request",
+            request_id=req_id,
+            method=request.method,
+            path=request.url.path,
+            status=status,
+            client_ip=client_ip,
+            duration_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+        )
+
+
+def _enforce_rate_limit(request: Request) -> None:
+    client_ip = request.client.host if request.client else "unknown"
+    allowed, retry_after = rate_limiter.check(
+        client_ip,
+        max_requests=int(config.server.rate_limit_requests),
+        window_s=int(config.server.rate_limit_window_s),
+    )
+    if not allowed:
+        _log_event(
+            "rate_limited",
+            level=logging.WARNING,
+            request_id=getattr(request.state, "request_id", ""),
+            client_ip=client_ip,
+            path=request.url.path,
+            retry_after_s=retry_after,
+        )
+        raise HTTPException(
+            status_code=429,
+            detail=f"Rate limit exceeded; retry after {retry_after}s.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
 @app.get("/")
 def get_index():
     index_path = static_dir / "index.html"
@@ -61,6 +161,7 @@ def health_check():
         "status": "healthy",
         "service": "GraphShield",
         "version": "6.0.0",
+        "uptime_s": round(time.monotonic() - _START_MONO, 2),
         "loaded_models": loaded_arms,
         "ensemble_sizes": {k: len(b.ensemble_models) for k, b in pipeline.bundles.items()},
         "specialists": {
@@ -68,6 +169,16 @@ def health_check():
             "dotnet": pipeline.dotnet_specialist is not None,
             "dll": pipeline.dll_specialist is not None,
             "unpack_upx": bool(config.screening.unpack_upx),
+        },
+        "hardening": {
+            "subprocess_isolation": bool(config.server.isolate_analysis_subprocess),
+            "scan_timeout_s": int(config.server.scan_timeout_s),
+            "worker_memory_cap_mb": int(config.server.worker_memory_cap_mb),
+            "max_upload_size_mb": float(config.server.max_upload_size_mb),
+            "rate_limit_requests": int(config.server.rate_limit_requests),
+            "rate_limit_window_s": int(config.server.rate_limit_window_s),
+            "native_benign_to_review": bool(config.screening.native_benign_to_review),
+            "log_format": str(config.server.log_format),
         },
         "device": config.inference.device,
         "tau_threshold": config.inference.decision_threshold_tau,
@@ -79,6 +190,7 @@ def health_check():
 @app.get("/api/config")
 def get_config():
     return {
+        "server": config.server.__dict__,
         "models": {k: v.__dict__ for k, v in config.models.items()},
         "inference": config.inference.__dict__,
         "screening": config.screening.__dict__,
@@ -197,22 +309,25 @@ def list_demo_samples():
             "category": "Live angr · OOF Fold 0 Test Malware (selected because it stays MALWARE under live scoring; not representative)",
         },
     ]
-    # Filter to existing files
-    valid_samples = []
-    for s in demo_samples:
-        if os.path.exists(s["path"]):
-            valid_samples.append(s)
-    return valid_samples
+    return [s for s in demo_samples if os.path.exists(s["path"])]
 
 
 def _resolve_upload_or_sample(
     file: Optional[UploadFile],
     sample_id: Optional[str],
     prefix: str,
+    request: Optional[Request] = None,
 ) -> Tuple[str, Optional[str]]:
     """Stream an upload up to max_upload_size_mb or resolve a demo sample_id."""
     if file is not None and file.filename:
         max_bytes = int(config.server.max_upload_size_mb * 1024 * 1024)
+        if request is not None:
+            cl = request.headers.get("content-length")
+            if cl and cl.isdigit() and int(cl) > max_bytes + 65536:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Uploaded payload exceeds {config.server.max_upload_size_mb} MB limit.",
+                )
         temp_dir = tempfile.mkdtemp(prefix=prefix)
         target_path = os.path.join(temp_dir, sanitize_filename(file.filename))
         total = 0
@@ -259,23 +374,113 @@ def _validate_triage_mode(mode: Optional[str]) -> str:
     return chosen
 
 
+def _worker_uncertain_result(
+    filename: str,
+    arm: str,
+    code: str,
+    reason: str,
+    elapsed_s: float,
+) -> Dict[str, Any]:
+    res = AnalysisResult(
+        filename=filename,
+        arm_used=arm,
+        decision="ABSTAINED",
+        verdict="REVIEW",
+        confidence=None,
+        probability_malware=None,
+        probability_benign=None,
+        raw_logit_malware=None,
+        raw_logit_benign=None,
+        delta_z=None,
+        tau_threshold=config.inference.decision_threshold_tau,
+        is_abstention=True,
+        abstention_code=code,
+        abstention_reason=reason,
+        warnings=[code],
+        graph_metrics={"num_nodes": 0, "num_edges": 0, "edge_node_ratio": 0.0, "density": 0.0},
+        pe_info={},
+        unseen_family_notice=None,
+        elapsed_time_s=round(elapsed_s, 3),
+        review_reasons=[reason],
+        why_no_verdict=reason,
+    )
+    return res.__dict__
+
+
+def _store_worker_scan_cache(scan_id: str, cache_raw: Optional[Dict[str, Any]]) -> None:
+    if not scan_id or not cache_raw:
+        return
+    pipeline._put_scan_cache(
+        scan_id,
+        {
+            "n_nodes": int(cache_raw["n_nodes"]),
+            "raw_nodes": cache_raw["raw_nodes"],
+            "in_deg": np.asarray(cache_raw["in_deg"], dtype=np.int64),
+            "out_deg": np.asarray(cache_raw["out_deg"], dtype=np.int64),
+            "mean_attn": np.asarray(cache_raw["mean_attn"], dtype=np.float32),
+            "norm_attn": np.asarray(cache_raw["norm_attn"], dtype=np.float32),
+            "x_struct": np.asarray(cache_raw["x_struct"], dtype=np.float32),
+        },
+    )
+
+
 @app.post("/api/analyze")
 async def analyze_file(
+    request: Request,
     file: Optional[UploadFile] = File(None),
     sample_id: Optional[str] = Form(None),
     arm: Optional[str] = Form("reduced"),
     mode: Optional[str] = Form("calibrated"),
 ):
+    _enforce_rate_limit(request)
     temp_dir = None
+    t0 = time.perf_counter()
+    req_id = getattr(request.state, "request_id", "")
     try:
         chosen_arm = _validate_arm(arm)
         chosen_mode = _validate_triage_mode(mode)
-        target_path, temp_dir = _resolve_upload_or_sample(file, sample_id, "graphshield_upload_")
-        res = pipeline.analyze_binary(target_path, arm=chosen_arm, triage_mode=chosen_mode)
-        return res.__dict__
+        target_path, temp_dir = _resolve_upload_or_sample(file, sample_id, "graphshield_upload_", request=request)
+        if config.server.isolate_analysis_subprocess:
+            wp = run_scan_subprocess(
+                "analyze",
+                target_path,
+                arm=chosen_arm,
+                triage_mode=chosen_mode,
+                timeout_s=int(config.server.scan_timeout_s),
+                mem_mb=int(config.server.worker_memory_cap_mb),
+            )
+            if wp.get("status") == "ok":
+                body = wp["result"]
+                _store_worker_scan_cache(str(body.get("scan_id") or ""), wp.get("scan_cache"))
+            else:
+                body = _worker_uncertain_result(
+                    Path(target_path).name,
+                    chosen_arm,
+                    str(wp.get("error_code") or "WORKER_ERROR"),
+                    str(wp.get("error_reason") or "Isolated analysis worker failed."),
+                    time.perf_counter() - t0,
+                )
+        else:
+            body = pipeline.analyze_binary(target_path, arm=chosen_arm, triage_mode=chosen_mode).__dict__
+
+        _log_event(
+            "scan_complete",
+            request_id=req_id,
+            action="analyze",
+            filename=body.get("filename"),
+            sha256=body.get("sha256"),
+            decision=body.get("decision"),
+            verdict=body.get("verdict"),
+            abstention_code=body.get("abstention_code"),
+            bundle_version=body.get("bundle_version"),
+            subprocess_isolated=bool(config.server.isolate_analysis_subprocess),
+            duration_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+        )
+        return body
     except HTTPException:
         raise
     except Exception as exc:
+        _log_event("scan_error", level=logging.ERROR, request_id=req_id, action="analyze", error=str(exc))
         raise HTTPException(status_code=500, detail=str(exc))
     finally:
         if temp_dir and os.path.exists(temp_dir):
@@ -284,18 +489,51 @@ async def analyze_file(
 
 @app.post("/api/explain")
 async def explain_file(
+    request: Request,
     file: Optional[UploadFile] = File(None),
     sample_id: Optional[str] = Form(None),
     arm: Optional[str] = Form("reduced"),
 ):
+    _enforce_rate_limit(request)
     temp_dir = None
+    t0 = time.perf_counter()
+    req_id = getattr(request.state, "request_id", "")
     try:
         chosen_arm = _validate_arm(arm)
-        target_path, temp_dir = _resolve_upload_or_sample(file, sample_id, "graphshield_explain_")
-        return pipeline.explain_binary(target_path, arm=chosen_arm)
+        target_path, temp_dir = _resolve_upload_or_sample(file, sample_id, "graphshield_explain_", request=request)
+        if config.server.isolate_analysis_subprocess:
+            wp = run_scan_subprocess(
+                "explain",
+                target_path,
+                arm=chosen_arm,
+                triage_mode="calibrated",
+                timeout_s=int(config.server.scan_timeout_s),
+                mem_mb=int(config.server.worker_memory_cap_mb),
+            )
+            if wp.get("status") == "ok":
+                body = wp["result"]
+            else:
+                body = {
+                    "error": str(wp.get("error_reason") or "Isolated explain worker failed."),
+                    "is_abstention": True,
+                    "abstention_code": str(wp.get("error_code") or "WORKER_ERROR"),
+                }
+        else:
+            body = pipeline.explain_binary(target_path, arm=chosen_arm)
+        _log_event(
+            "scan_complete",
+            request_id=req_id,
+            action="explain",
+            prediction_label=body.get("prediction_label"),
+            abstention_code=body.get("abstention_code"),
+            subprocess_isolated=bool(config.server.isolate_analysis_subprocess),
+            duration_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+        )
+        return body
     except HTTPException:
         raise
     except Exception as exc:
+        _log_event("scan_error", level=logging.ERROR, request_id=req_id, action="explain", error=str(exc))
         raise HTTPException(status_code=500, detail=str(exc))
     finally:
         if temp_dir and os.path.exists(temp_dir):
@@ -309,4 +547,3 @@ def get_block_detail(scan_id: str, node_id: int):
     if detail is None:
         raise HTTPException(status_code=404, detail=f"Block {node_id} for scan '{scan_id}' not found or expired.")
     return detail
-
