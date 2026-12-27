@@ -62,20 +62,18 @@ Verified disjoint from all `152` `dev_test_3rd_source` hashes (`0` SHA-256 match
 
 ### 3C. Gate Verdict & Baseline Clarification
 - Against the pre-registered frozen `v7.1` baselines (`dz_rf = 43 / 70`, `score_trees = 39 / 70`), best detection reached **`47 / 70` (`+4` vs `43`, target `50`)** on `rf_unreg` and **`41 / 70` (`+2` vs `39`, target `46`)** on `score_trees`.
-- Therefore the pre-registered Week 3 gate **failed** (`week3_gate_pass = false`), training data collection stops, and neither the gate nor thresholds were altered.
+- Checking `outputs_v7/blind_3rd_source_v7_1_predictions.csv` directly confirms the true `<= 4 / 82` benign FP count for frozen `v7.1` `dz_rf` is **`43 / 70`**: the 5th highest benign score is `-1.219639`, so setting the cutoff at `-1.2196` gives `4 / 82` FPs (`43 / 70` malware), while `>= -1.219639` gives `5 / 82` FPs (`43 / 70` malware). Thus the pre-registered gate **failed** (`47` vs `50`), training data collection stops, and neither the gate nor thresholds were altered.
 
-However, the observed gain depends on which baseline is chosen at the **`<= 4 / 82` benign false-positive** operating point (`outputs_v7/week3_eval_v7_2.json`, `outputs_v7/week3_eval_v7_2_weighted_check.json`; note in `outputs_v7/blind_3rd_source_v7_1_predictions.csv`, `dz_rf >= -1.2196` gives `43 / 70` at `4 / 82` FPs just above the 5th highest benign score `-1.2196389`, whereas `-1.2196389` gives `5 / 82` FPs):
+Comparing fairly requires keeping the same training weights before and after adding the `280` samples (`outputs_v7/week3_eval_v7_2.json`, `outputs_v7/week3_eval_v7_2_weighted_check.json`):
 
-| Training setup (`<= 4 / 82` FPs) | Malware caught |
-| --- | --- |
-| Unweighted `rf_unreg` on the original `3,218` files | `26 / 70` |
-| `v7.1`-weighted `rf_unreg_w` on the original `3,218` files | `41 / 70` |
-| New data (`3,498`), unweighted (`rf_unreg`) | `47 / 70` |
-| New data (`3,498`), `v7.1`-weighted (`rf_unreg_w`) | `44 / 70` |
+| Setup (`<= 4 / 82` FPs) | Before -> after adding the `280` files | Change |
+| --- | --- | --- |
+| Unweighted (`rf_unreg`) | `26 -> 47` of `70` | `+21` |
+| `v7.1`-weighted (`rf_unreg_w`) | `41 -> 44` of `70` | `+3` |
 
-Depending on which baseline is used, the gain ranges from `+3` (`44` vs `41`) / `+6` (`47` vs `41`) up to `+21` (`47` vs `26`) files (and `+4` over frozen `v7.1` `43/70`). While `47 vs 50` (failed) remains the pre-registered outcome, two caveats apply to every number above:
-- Both the `<= 4 / 82` FP threshold and the winning tree configuration were selected on the same `152` `dev_test_3rd_source` files, making all figures on this set optimistically biased.
-- At `n = 70` malware samples, differences of `3` to `6` files sit within finite-sample noise.
+Notably, `v7.1` linker weighting alone recovered most of the gain on the original `3,218` files (`26 -> 41`), so the new `280` samples added much less (`+3`, `41 -> 44`) once weighting was active. Two caveats apply to every figure above:
+- Both the `<= 4 / 82` FP threshold and the model choice were made on the same `152` `dev_test_3rd_source` files, making every figure on this set optimistic.
+- At `n = 70` malware samples, gaps of `3` to `6` files sit within finite-sample noise.
 
 ---
 
@@ -92,7 +90,7 @@ Sources: `outputs_v7/blind_3rd_source_v7_1_eval.json` and `outputs_v7/week3_eval
 | `non_rich_other` (`n=18: 7b, 11m`) | `0.9870` | `0.9870` | `0.9610` (`0.9481`) | `0.9610` (`0.8442`) |
 | `rust_msvc` (`n=8: 6b, 2m`) | `0.5000` | `0.6667` | `0.5000` (`0.5000`) | `0.8333` (`1.0000`) |
 
-Adding `26` diverse `delphi_fpc` benign and `14` `delphi_fpc` malware binaries lifted `delphi_fpc` RF AUC from `0.4082` to `0.6020` (still constrained by `n = 14`), and `rust_msvc` RF AUC from `0.5000` to `0.8333` (`n = 8`), while `go_buildinfo` (`0.9899`) and `msvc_rich` (`0.9552`) reached `>= 0.955`. Conversely, upweighting legacy `gcc_mingw`/`non_rich_other` builds lowered `reg_gbdt_w` `x86` AUC (`0.8738` -> `0.8299`) and `gcc_mingw` RF (`0.7443` -> `0.6932`).
+Under `v7.1` linker weighting (`n = 3,498`), `go_buildinfo` (`n = 31`, `0.9444 -> 0.9899`) and `msvc_rich` (`n = 56`, `0.9407 -> 0.9552`) remained high, while `gcc_mingw` dipped (`n = 19`, `0.7443 -> 0.6932`) and `reg_gbdt_w` `x86` AUC dropped (`0.8738 -> 0.8299`) when legacy `gnuwin32` builds were upweighted. Although `delphi_fpc` (`0.4082 -> 0.6020`, `n = 14`) and `rust_msvc` (`0.5000 -> 0.8333`, `n = 8`) point estimates rose, their confidence intervals are wide and `0.6020` remains close to chance.
 
 ---
 

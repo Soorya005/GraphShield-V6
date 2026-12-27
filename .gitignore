@@ -67,6 +67,10 @@ src.zip
 *.sys
 *.obj
 *.o
+*.zip
+*.7z
+*.qcow2
+*.iso
 tests/fixtures/*.exe
 
 # Heavy CFG JSON dumps & quarantine folders (>10MB)
