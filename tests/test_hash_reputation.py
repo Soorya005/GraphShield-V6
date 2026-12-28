@@ -411,7 +411,8 @@ def test_online_malwarebazaar_optional_post(tmp_path: Path, monkeypatch):
 # ---------------------------------------------------------------------------
 # Plumbing: local TEST-ONLY DB match, disabled, API response fields/logging
 # ---------------------------------------------------------------------------
-def test_pipeline_plumbing_local_match_and_disabled(tmp_path: Path):
+def test_pipeline_plumbing_local_match_and_disabled(tmp_path: Path, monkeypatch):
+    import numpy as np
     import src.web.app as app_mod
 
     db = _seed_db(
@@ -424,7 +425,22 @@ def test_pipeline_plumbing_local_match_and_disabled(tmp_path: Path):
     old_cache = pipe._result_cache.copy()
     try:
         pipe._result_cache.clear()
-        feat = extract_and_featurize(pipe.bundles["reduced_arm"], cfg_dict=SAMPLE_CFG, reduce_pcc=True)
+        feat_bundle = pipe.native_capstone.bundle if pipe.native_capstone is not None else pipe.bundles["reduced_arm"]
+        feat = extract_and_featurize(feat_bundle, cfg_dict=SAMPLE_CFG, reduce_pcc=True)
+        if pipe.native_capstone is not None:
+            monkeypatch.setattr(
+                pipe.native_capstone,
+                "score_for_arch",
+                lambda x, ei, ak: {
+                    "mean_z0": 0.5,
+                    "mean_z1": -0.5,
+                    "mean_delta_z": -1.0,
+                    "seed_delta_zs": [-1.0, -1.0, -1.0],
+                    "mean_p_ben": 0.7311,
+                    "mean_p_mal": 0.2689,
+                    "mean_attention": np.full(int(x.shape[0]), 1.0 / max(1, int(x.shape[0])), dtype=np.float32),
+                },
+            )
 
         pipe.hash_reputation = HashReputation(enabled=True, local_db_path=str(db), online_enabled=False)
         matched = pipe.analyze_binary(str(PASS2), provided_graph=(feat["x"], feat["edge_index"]))

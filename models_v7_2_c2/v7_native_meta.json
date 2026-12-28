@@ -1,0 +1,31 @@
+{
+  "version": "v7.2-loso-c2",
+  "selected_candidate": "C2_gnn10_trees90",
+  "calibrated_on": "week2_loso_heldout_280",
+  "lso_diagnostic_only": false,
+  "require_rf_sign_confirm": false,
+  "blend_weights_by_arch": {
+    "x86": [
+      0.1,
+      0.45,
+      0.45
+    ],
+    "x64": [
+      0.1,
+      0.45,
+      0.45
+    ]
+  },
+  "thresholds_by_arch": {
+    "x86": {
+      "low": -2.6586,
+      "high": 0.2521,
+      "spread_cutoff": null
+    },
+    "x64": {
+      "low": -3.1165,
+      "high": -0.0827,
+      "spread_cutoff": null
+    }
+  }
+}

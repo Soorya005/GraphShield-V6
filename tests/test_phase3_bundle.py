@@ -385,14 +385,17 @@ def test_native_benign_to_review_safeguard(tmp_path: Path, monkeypatch):
         "mean_attention": np.full(3, 1.0 / 3.0, dtype=np.float32),
     }
 
-    # 1. Default native_engine == "capstone" routes through v7.1-capstone-hybrid with BENIGN -> REVIEW
+    # 1. Default native_engine == "capstone" routes through v7.2-loso-c2 with BENIGN -> REVIEW
     cfg_cap = WebAppConfig.load()
     assert cfg_cap.screening.native_engine == "capstone" and cfg_cap.screening.native_benign_to_review is True
     pipe_cap = WebAnalysisPipeline(cfg_cap)
     assert pipe_cap.native_capstone is not None
+    assert pipe_cap.native_capstone.blend_weights_by_arch["x86"] == (0.1, 0.45, 0.45)
+    assert pipe_cap.native_capstone.blend_weights_by_arch["x64"] == (0.1, 0.45, 0.45)
+    assert pipe_cap.native_capstone.bundle.scaler is not None
     monkeypatch.setattr(pipe_cap.native_capstone, "score_for_arch", lambda x, ei, ak: fake_pred)
     res_cap = pipe_cap.analyze_binary(str(pe), provided_graph=fake_graph, triage_mode="calibrated")
-    assert res_cap.bundle_version == "v7.1-capstone-hybrid"
+    assert res_cap.bundle_version == "v7.2-loso-c2"
     assert res_cap.verdict == "REVIEW"
     assert any("safeguard" in r for r in res_cap.review_reasons)
 

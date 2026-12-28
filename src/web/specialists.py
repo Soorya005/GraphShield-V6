@@ -19,7 +19,7 @@ from src.cfg.dotnet_cil import extract_dotnet_cil_cfg
 from src.features.fit_svd import load_svd
 from src.models.improved_graphsage import ImprovedGraphShield
 from src.models.tree_bundle import PortableTreeEnsemble
-from src.web.bundle import VersionedBundle, extract_and_featurize, predict_ensemble_with_attention
+from src.web.bundle import TemperatureScaler, VersionedBundle, extract_and_featurize, predict_ensemble_with_attention
 
 
 def _pool_91d(x44: np.ndarray, edge_index: np.ndarray) -> np.ndarray:
@@ -55,6 +55,7 @@ class _HybridSpecialist:
         err_code: str,
         err_label: str,
         device: str = "cpu",
+        use_scaler: bool = False,
     ) -> Optional[_HybridSpecialist]:
         svd_p = model_dir / f"{prefix}_svd_components.npz"
         rf_p = model_dir / f"{prefix}_rf_91d.npz"
@@ -63,23 +64,29 @@ class _HybridSpecialist:
 
         gnn_p = model_dir / f"{prefix}_gnn_3hop.pt"
         gbdt_p = model_dir / f"{prefix}_reg_gbdt_91d.npz"
+        scaler_p = model_dir / f"{prefix}_scaler.pt"
         hasher, svd = load_svd(str(svd_p))
 
         if gnn_p.exists() and gbdt_p.exists():
             model = ImprovedGraphShield(in_channels=44, hidden_channels=64, num_classes=2, num_layers=3, dropout=0.5).to(device)
             model.load_state_dict(torch.load(gnn_p, map_location=device, weights_only=True))
             model.eval()
+            scaler: Optional[TemperatureScaler] = None
+            if use_scaler and scaler_p.exists():
+                scaler = TemperatureScaler().to(device)
+                scaler.load_state_dict(torch.load(scaler_p, map_location=device, weights_only=True))
+                scaler.eval()
             bundle = VersionedBundle(
                 version=version,
                 model=model,
-                scaler=None,
+                scaler=scaler,
                 svd=svd,
                 hasher=hasher,
                 thresholds_by_arch={"x86": thresholds, "x64": thresholds},
                 spread_cutoffs_by_arch={"x86": None, "x64": None},
                 device=device,
                 ensemble_models=[model],
-                ensemble_scalers=[None],
+                ensemble_scalers=[scaler],
             )
             return cls(
                 bundle=bundle,
@@ -230,6 +237,7 @@ class NativeCapstoneSpecialist(_HybridSpecialist):
             err_code="CAPSTONE_ERROR",
             err_label="Capstone native CFG extraction",
             device=device,
+            use_scaler=True,
         )
         if inst is None:
             return None
@@ -250,10 +258,13 @@ class NativeCapstoneSpecialist(_HybridSpecialist):
     def score_for_arch(self, x: np.ndarray, edge_index: np.ndarray, arch_key: str) -> Dict[str, Any]:
         pred = predict_ensemble_with_attention(self.bundle, x, edge_index)
         dz_gnn = float(pred["mean_delta_z"])
+        if self.bundle.scaler is not None:
+            temp = float(torch.clamp(self.bundle.scaler.temperature, min=0.05, max=10.0).item())
+            dz_gnn /= temp
         x91 = _pool_91d(x, edge_index)
         dz_rf = float(self.rf.predict_logit(x91)[0])
         dz_gb = float(self.gbdt.predict_logit(x91)[0]) if self.gbdt is not None else dz_rf
-        w_gnn, w_rf, w_gb = self.blend_weights_by_arch.get(arch_key, (0.5, 0.25, 0.25))
+        w_gnn, w_rf, w_gb = self.blend_weights_by_arch.get(arch_key, (0.10, 0.45, 0.45))
         delta_z = w_gnn * dz_gnn + w_rf * dz_rf + w_gb * dz_gb
         p_mal = float(1.0 / (1.0 + np.exp(-np.clip(delta_z, -60.0, 60.0))))
         return {

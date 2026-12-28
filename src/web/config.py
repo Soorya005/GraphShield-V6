@@ -77,7 +77,7 @@ class ScreeningConfig:
     native_benign_to_review: bool = True
     dotnet_model_dir: str = "models_v7_proto/dotnet_v7_1"
     dll_model_dir: str = "models_v7_proto/dll_v7_1"
-    native_capstone_dir: str = "models_v7_native"
+    native_capstone_dir: str = "models_v7_2_c2"
     dotnet_thresholds: Dict[str, float] = field(
         default_factory=lambda: {"low": -1.5304, "high": 0.8776}
     )
