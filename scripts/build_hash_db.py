@@ -63,7 +63,7 @@ _FIRST_SEEN_KEYS = (
     "first",
     "first_seen_timestamp",
 )
-_SOURCE_KEYS = ("source", "reporter", "origin", "feed", "provider")
+_SOURCE_KEYS = ("source", "origin", "feed", "provider")
 _DETECTIONS_KEYS = ("detections", "malicious", "positives", "detection_count")
 _LABEL_KEYS = ("label", "is_malware", "malware", "class", "y")
 
@@ -79,14 +79,22 @@ def _today_utc() -> str:
     return datetime.now(timezone.utc).date().isoformat()
 
 
+def _clean_field(value: Any) -> str:
+    """Trim whitespace and surrounding single/double quotes from a CSV field."""
+    text = str(value if value is not None else "").strip()
+    while len(text) >= 2 and text[0] == text[-1] and text[0] in ('"', "'"):
+        text = text[1:-1].strip()
+    return text
+
+
 def _norm_header(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", str(name or "").strip().lower()).strip("_")
+    return re.sub(r"[^a-z0-9]+", "_", _clean_field(name).lower()).strip("_")
 
 
 def _normalize_hash(value: Any) -> Optional[str]:
     if value is None:
         return None
-    text = str(value).strip().strip('"').strip("'").lower()
+    text = _clean_field(value).lower()
     if text.startswith("0x"):
         text = text[2:]
     if SHA256_RE.match(text):
@@ -97,7 +105,7 @@ def _normalize_hash(value: Any) -> Optional[str]:
 def _clean_text(value: Any) -> Optional[str]:
     if value is None:
         return None
-    text = str(value).strip()
+    text = _clean_field(value)
     if not text:
         return None
     return text
@@ -106,7 +114,7 @@ def _clean_text(value: Any) -> Optional[str]:
 def _normalize_first_seen(value: Any) -> Optional[str]:
     if value is None:
         return None
-    text = str(value).strip()
+    text = _clean_field(value)
     if not text:
         return None
     # Store date/time strings untouched (minus a trailing Z) for traceability.
@@ -157,7 +165,7 @@ def _find_delimiter(header_line: str) -> Optional[str]:
     best: Optional[Tuple[int, str]] = None
     for delim in (",", "\t", ";"):
         try:
-            fields = next(csv.reader([header_line], delimiter=delim))
+            fields = next(csv.reader([header_line], delimiter=delim, skipinitialspace=True))
         except Exception:
             continue
         score = len(fields)
@@ -166,16 +174,35 @@ def _find_delimiter(header_line: str) -> Optional[str]:
     return best[1] if best else None
 
 
-def _non_comment_lines(text: str) -> List[str]:
-    lines: List[str] = []
+def _extract_header_and_data_lines(text: str) -> Tuple[Optional[str], Optional[str], List[str]]:
+    """Separate comments/data, recognizing commented CSV headers such as ``# "sha256_hash",...``."""
+    header_line: Optional[str] = None
+    header_delim: Optional[str] = None
+    data_lines: List[str] = []
     for raw in text.splitlines():
         stripped = raw.strip()
         if not stripped:
             continue
-        if stripped.startswith("#") or stripped.startswith("//"):
+        if stripped.startswith("//"):
             continue
-        lines.append(raw)
-    return lines
+        if stripped.startswith("#"):
+            # MalwareBazaar comments its CSV header as: # "first_seen_utc","sha256_hash",...
+            if header_line is None:
+                candidate = stripped.lstrip("#").strip()
+                if candidate:
+                    delim = _find_delimiter(candidate)
+                    if delim is not None:
+                        try:
+                            fields = next(csv.reader([candidate], delimiter=delim, skipinitialspace=True))
+                        except Exception:
+                            fields = []
+                        norm_fields = [_norm_header(_clean_field(f)) for f in fields]
+                        if len(norm_fields) > 1 and any(k in norm_fields for k in _SHA_KEYS):
+                            header_line = candidate
+                            header_delim = delim
+            continue
+        data_lines.append(raw)
+    return header_line, header_delim, data_lines
 
 
 def _iter_tolerant_records(path: Path) -> Tuple[List[Dict[str, Any]], int]:
@@ -184,85 +211,96 @@ def _iter_tolerant_records(path: Path) -> Tuple[List[Dict[str, Any]], int]:
     Returns (records, malformed_unparseable_row_count).
     """
     text = path.read_text(encoding="utf-8-sig", errors="replace")
-    lines = _non_comment_lines(text)
-    if not lines:
+    header_line, header_delim, data_lines = _extract_header_and_data_lines(text)
+    if not data_lines and header_line is None:
         return [], 0
-
-    first = lines[0]
-    delim = _find_delimiter(first)
-    first_fields_norm = [str(_norm_header(f) or "") for f in (next(csv.reader([first], delimiter=delim)) if delim else [first])]
-    has_sha_header = any(k in first_fields_norm for k in _SHA_KEYS)
-    looks_like_header = has_sha_header or (
-        delim is not None
-        and any(
-            tok in " ".join(first_fields_norm)
-            for tok in ("sha256", "signature", "family", "label", "first_seen", "hash")
-        )
-        and _normalize_hash(first.split(delim)[0] if delim else first) is None
-    )
 
     records: List[Dict[str, Any]] = []
 
-    if looks_like_header:
-        if delim is None:
-            # Single-column header (e.g. a plain text list starting with "sha256").
-            data_lines = lines[1:]
-        else:
-            header_fields = next(csv.reader([first], delimiter=delim))
-            header_map: Dict[str, int] = {}
-            for idx, name in enumerate(header_fields):
-                key = _norm_header(name)
-                if key and key not in header_map:
-                    header_map[key] = idx
-            sha_idx = _pick_key(header_map, _SHA_KEYS)
-            fam_idx = _pick_key(header_map, _FAMILY_KEYS)
-            first_idx = _pick_key(header_map, _FIRST_SEEN_KEYS)
-            src_idx = _pick_key(header_map, _SOURCE_KEYS)
-            det_idx = _pick_key(header_map, _DETECTIONS_KEYS)
-            label_idx = _pick_key(header_map, _LABEL_KEYS)
+    if header_line is None:
+        # No commented header; maybe the first data line is an uncommented header.
+        first = data_lines[0] if data_lines else ""
+        delim = _find_delimiter(first)
+        first_fields = (
+            next(csv.reader([first], delimiter=delim, skipinitialspace=True))
+            if delim is not None
+            else [first]
+        )
+        first_fields_norm = [_norm_header(_clean_field(f)) for f in first_fields]
+        has_sha_header = any(k in first_fields_norm for k in _SHA_KEYS)
+        looks_like_header = has_sha_header or (
+            delim is not None
+            and any(
+                tok in " ".join(first_fields_norm)
+                for tok in ("sha256", "signature", "family", "label", "first_seen", "hash")
+            )
+            and _normalize_hash(first_fields[0] if first_fields else "") is None
+        )
+        if looks_like_header:
+            header_line = first
+            header_delim = delim
+            data_lines = data_lines[1:]
 
-            data_lines = lines[1:]
-            if sha_idx is not None:
-                for raw in data_lines:
-                    if not raw.strip() or raw.lstrip().startswith(("#", "//")):
-                        continue
-                    try:
-                        fields = next(csv.reader([raw], delimiter=delim))
-                    except Exception:
-                        records.append({"_malformed": True})
-                        continue
-                    if not fields or all(str(f).strip() == "" for f in fields):
-                        continue
+    if header_line is not None and header_delim is not None:
+        header_fields = next(csv.reader([header_line], delimiter=header_delim, skipinitialspace=True))
+        header_map: Dict[str, int] = {}
+        for idx, name in enumerate(header_fields):
+            key = _norm_header(name)
+            if key and key not in header_map:
+                header_map[key] = idx
+        sha_idx = _pick_key(header_map, _SHA_KEYS)
+        fam_idx = _pick_key(header_map, _FAMILY_KEYS)
+        first_idx = _pick_key(header_map, _FIRST_SEEN_KEYS)
+        src_idx = _pick_key(header_map, _SOURCE_KEYS)
+        det_idx = _pick_key(header_map, _DETECTIONS_KEYS)
+        label_idx = _pick_key(header_map, _LABEL_KEYS)
 
-                    def _get(idx: Optional[int]) -> Any:
-                        if idx is None or idx < 0 or idx >= len(fields):
-                            return None
-                        return fields[idx]
+        if sha_idx is not None:
+            for raw in data_lines:
+                if not raw.strip() or raw.lstrip().startswith(("#", "//")):
+                    continue
+                try:
+                    fields = next(csv.reader([raw], delimiter=header_delim, skipinitialspace=True))
+                except Exception:
+                    records.append({"_malformed": True})
+                    continue
+                fields = [_clean_field(f) for f in fields]
+                if not fields or all(f == "" for f in fields):
+                    continue
 
-                    records.append({
-                        "sha256": _get(sha_idx),
-                        "family": _get(fam_idx),
-                        "first_seen": _get(first_idx),
-                        "source": _get(src_idx),
-                        "detections": _get(det_idx),
-                        "label": _get(label_idx),
-                    })
-                return records, 0
-            # Header did not identify a recognized hash column; parse remaining lines positionally.
-    else:
-        data_lines = lines
+                def _get(idx: Optional[int]) -> Any:
+                    if idx is None or idx < 0 or idx >= len(fields):
+                        return None
+                    return fields[idx]
+
+                records.append({
+                    "sha256": _get(sha_idx),
+                    "family": _get(fam_idx),
+                    "first_seen": _get(first_idx),
+                    "source": _get(src_idx),
+                    "detections": _get(det_idx),
+                    "label": _get(label_idx),
+                })
+            return records, 0
+        # Header did not identify a recognized hash column; fall through to positional parsing.
 
     # Headerless text/CSV/TSV/semicolon list.
+    delim = _find_delimiter(data_lines[0]) if data_lines else None
     for raw in data_lines:
         if not raw.strip() or raw.lstrip().startswith(("#", "//")):
             continue
         row_delim = delim or _find_delimiter(raw)
         try:
-            fields = next(csv.reader([raw], delimiter=row_delim)) if row_delim else raw.split()
+            fields = (
+                next(csv.reader([raw], delimiter=row_delim, skipinitialspace=True))
+                if row_delim is not None
+                else raw.split()
+            )
         except Exception:
             records.append({"_malformed": True})
             continue
-        if not fields or all(str(f).strip() == "" for f in fields):
+        fields = [_clean_field(f) for f in fields]
+        if not fields or all(f == "" for f in fields):
             continue
         records.append({
             "sha256": fields[0] if len(fields) > 0 else None,

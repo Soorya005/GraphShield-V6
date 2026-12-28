@@ -117,10 +117,13 @@ def test_build_db_and_local_lookup_known_unknown_malformed_and_disabled(tmp_path
     export = tmp_path / "malwarebazaar_export.csv"
     export.write_text(
         "\n".join([
-            "# MalwareBazaar export comment line",
-            "sha256_hash,signature,first_seen_utc",
-            f"{export_known},ExportFamily,2025-02-03 04:05:06",
-            "short-hash,MalformedFam,2025-02-03",
+            "################################################################",
+            "# MalwareBazaar recent malware samples (CSV)                   #",
+            "################################################################",
+            "#",
+            '# "first_seen_utc","sha256_hash","md5_hash","sha1_hash","reporter","file_name","file_type_guess","mime_type","signature","clamav","vtpercent","imphash","ssdeep","tlsh"',
+            f'"2025-02-03 04:05:06", "{export_known}", "md5", "sha1", "Reporter", "x.bin", "exe", "application/octet-stream", "ExportFamily", "", "", "", "", ""',
+            '"short-hash", "MalformedFam", "2025-02-03"',
         ]),
         encoding="utf-8",
     )
