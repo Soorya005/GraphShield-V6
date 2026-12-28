@@ -107,6 +107,13 @@
     "dotnet_thresholds": { "low": -1.5304, "high": 0.8776 },
     "dll_thresholds": { "low": -1.1805, "high": 1.8358 }
   },
+  "hash_reputation": {
+    "enabled": true,
+    "local_db_path": "data_v3/hash_reputation/known_bad.sqlite",
+    "online_enabled": false,
+    "vt_min_detections": 5,
+    "cache_ttl_days": 7
+  },
   "notices": {
     "unseen_family_notice": "GraphShield v6 Pilot + v7.1 Specialists: Native PE .EXE uses v6 3-seed Fold-0 ensemble; .NET uses v7.1 CIL hybrid; x86 .DLL uses v7.1 Capstone hybrid (x64 DLLs abstain).",
     "x64_confidence_notice": "x64 native verdicts use cross-fitted OOF thresholds with cross-seed spread < 4.0 (0.04%–2.29% FPR band; external x64 coverage gaps remain on newer families).",

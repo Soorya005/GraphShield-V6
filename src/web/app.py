@@ -160,6 +160,8 @@ def get_index():
 @app.get("/api/health")
 def health_check():
     loaded_arms = list(pipeline.loaded_models.keys())
+    hr = getattr(config, "hash_reputation", None)
+    hr_list_date = pipeline.hash_reputation.get_list_date()
     return {
         "status": "healthy",
         "service": "GraphShield",
@@ -173,6 +175,13 @@ def health_check():
             "dll": pipeline.dll_specialist is not None,
             "unpack_upx": bool(config.screening.unpack_upx),
         },
+        "hash_reputation": {
+            "enabled": bool(getattr(hr, "enabled", True)),
+            "online_enabled": bool(getattr(hr, "online_enabled", False)),
+            "local_db_path": str(getattr(hr, "local_db_path", "")),
+            "list_date": hr_list_date,
+        },
+        "list_date": hr_list_date,
         "hardening": {
             "subprocess_isolation": bool(config.server.isolate_analysis_subprocess),
             "warm_worker": bool(config.server.warm_worker),
@@ -199,6 +208,9 @@ def get_config():
         "models": {k: v.__dict__ for k, v in config.models.items()},
         "inference": config.inference.__dict__,
         "screening": config.screening.__dict__,
+        "hash_reputation": getattr(config, "hash_reputation", None).__dict__
+        if getattr(config, "hash_reputation", None) is not None
+        else {},
         "notices": config.notices,
     }
 
@@ -408,6 +420,13 @@ def _worker_uncertain_result(
         elapsed_time_s=round(elapsed_s, 3),
         review_reasons=[reason],
         why_no_verdict=reason,
+        model_verdict="REVIEW",
+        overall_verdict="REVIEW",
+        hash_reputation=(
+            {"status": "disabled"}
+            if not bool(getattr(getattr(config, "hash_reputation", None), "enabled", True))
+            else {"status": "error", "sources": [], "checked": []}
+        ),
     )
     return res.__dict__
 
@@ -481,11 +500,28 @@ async def analyze_file(
             sha256=body.get("sha256"),
             decision=body.get("decision"),
             verdict=body.get("verdict"),
+            model_verdict=body.get("model_verdict"),
+            overall_verdict=body.get("overall_verdict"),
+            hash_reputation_status=(body.get("hash_reputation") or {}).get("status"),
             abstention_code=body.get("abstention_code"),
             bundle_version=body.get("bundle_version"),
             subprocess_isolated=bool(config.server.isolate_analysis_subprocess),
             duration_ms=round((time.perf_counter() - t0) * 1000.0, 2),
         )
+        hr_body = body.get("hash_reputation") or {}
+        model_verdict_for_log = body.get("model_verdict") or body.get("verdict")
+        if hr_body.get("status") == "known_malware" and model_verdict_for_log in (
+            "BENIGN",
+            "REVIEW",
+            "UNCERTAIN",
+        ):
+            _log_event(
+                "model_miss_hash_match",
+                request_id=req_id,
+                sha256=body.get("sha256"),
+                model_verdict=model_verdict_for_log,
+                overall_verdict=body.get("overall_verdict"),
+            )
         return body
     except HTTPException:
         raise

@@ -309,10 +309,123 @@ function updateThresholdGauge(data) {
   }
 }
 
+function renderHashReputation(data) {
+  const panel = document.getElementById("hash-reputation-panel");
+  if (!panel) return;
+  const hr = (data && data.hash_reputation) || {};
+  const status = String(hr.status || "unavailable").toLowerCase();
+  const modelVerdict = (data && (data.model_verdict || data.verdict)) || "N/A";
+  const overallVerdict = (data && data.overall_verdict) || modelVerdict;
+
+  const statusEl = document.getElementById("hash-reputation-status");
+  const modelEl = document.getElementById("hash-model-verdict");
+  const hashEl = document.getElementById("hash-result-verdict");
+  const overallEl = document.getElementById("hash-overall-line");
+  const detailsEl = document.getElementById("hash-reputation-details");
+
+  modelEl.textContent = modelVerdict || "N/A";
+  modelEl.className = "font-mono text-xs font-bold mt-1 " + (
+    modelVerdict === "MALWARE" ? "text-rose-300"
+      : modelVerdict === "BENIGN" ? "text-emerald-300"
+      : modelVerdict === "REVIEW" ? "text-amber-300"
+      : "text-slate-200"
+  );
+
+  const badgeClasses = {
+    known_malware: "bg-rose-500/15 border-rose-500/40 text-rose-300",
+    no_match: "bg-slate-500/15 border-slate-500/40 text-slate-300",
+    error: "bg-amber-500/15 border-amber-500/40 text-amber-300",
+    disabled: "bg-obsidian-900 border-obsidian-700 text-slate-400",
+    unavailable: "bg-obsidian-900 border-obsidian-700 text-slate-400",
+  };
+  const statusLabels = {
+    known_malware: "KNOWN MALWARE",
+    no_match: "NO MATCH",
+    error: "ERROR",
+    disabled: "DISABLED",
+    unavailable: "UNAVAILABLE",
+  };
+  statusEl.textContent = statusLabels[status] || status.toUpperCase();
+  statusEl.className = "font-mono text-[10px] px-2 py-0.5 rounded-md border " + (badgeClasses[status] || badgeClasses.unavailable);
+
+  if (status === "known_malware") {
+    hashEl.textContent = "MATCH";
+    hashEl.className = "font-mono text-xs font-bold mt-1 text-rose-300";
+    overallEl.textContent = "Overall: MALWARE (hash match)";
+    overallEl.className = "font-mono text-xs font-semibold text-rose-300";
+  } else if (status === "no_match") {
+    hashEl.textContent = "No match";
+    hashEl.className = "font-mono text-xs font-bold mt-1 text-slate-300";
+    overallEl.textContent = `Overall: ${overallVerdict}`;
+    overallEl.className = "font-mono text-xs font-semibold text-slate-300";
+  } else if (status === "error") {
+    hashEl.textContent = "Lookup error";
+    hashEl.className = "font-mono text-xs font-bold mt-1 text-amber-300";
+    overallEl.textContent = `Overall: ${overallVerdict}`;
+    overallEl.className = "font-mono text-xs font-semibold text-slate-300";
+  } else if (status === "disabled") {
+    hashEl.textContent = "Disabled";
+    hashEl.className = "font-mono text-xs font-bold mt-1 text-slate-400";
+    overallEl.textContent = `Overall: ${overallVerdict}`;
+    overallEl.className = "font-mono text-xs font-semibold text-slate-400";
+  } else {
+    hashEl.textContent = "Unavailable";
+    hashEl.className = "font-mono text-xs font-bold mt-1 text-slate-400";
+    overallEl.textContent = `Overall: ${overallVerdict}`;
+    overallEl.className = "font-mono text-xs font-semibold text-slate-400";
+  }
+
+  const parts = [];
+  if (status === "known_malware") {
+    parts.push(`<div class="font-mono text-rose-300">Model says: ${escapeHtml(modelVerdict || "N/A")}</div>`);
+    const sources = Array.isArray(hr.sources) ? hr.sources : [];
+    sources.forEach(src => {
+      const rows = [
+        `<div><span class="text-slate-400">Source:</span> <span class="font-mono">${escapeHtml(src.name || "unknown")}</span></div>`,
+        `<div><span class="text-slate-400">Family:</span> <span class="font-mono">${escapeHtml(src.family || "unknown")}</span></div>`,
+        `<div><span class="text-slate-400">First seen:</span> <span class="font-mono">${escapeHtml(src.first_seen || "unknown")}</span></div>`,
+      ];
+      if (src.detections !== null && src.detections !== undefined) {
+        rows.push(`<div><span class="text-slate-400">Detections:</span> <span class="font-mono">${escapeHtml(src.detections)}</span></div>`);
+      }
+      rows.push(`<div><span class="text-slate-400">List date:</span> <span class="font-mono">${escapeHtml(src.list_date || hr.list_date || "unknown")}</span></div>`);
+      parts.push(`<div class="p-2 rounded-lg bg-obsidian-900 border border-rose-500/30 space-y-0.5">${rows.join("")}</div>`);
+    });
+  } else if (status === "no_match") {
+    const listDate = hr.list_date || "unknown";
+    parts.push(`<div class="font-mono text-slate-300">no match in local list (list date ${escapeHtml(listDate)})</div>`);
+    const sources = Array.isArray(hr.sources) ? hr.sources : [];
+    if (sources.length) {
+      sources.forEach(src => {
+        const det = (src.detections !== null && src.detections !== undefined)
+          ? ` · ${escapeHtml(src.detections)} detection(s) (weak signal only)` : "";
+        parts.push(
+          `<div class="p-2 rounded-lg bg-obsidian-900 border border-obsidian-700 space-y-0.5">` +
+          `<div><span class="text-slate-400">Source:</span> <span class="font-mono">${escapeHtml(src.name || "unknown")}</span>${det}</div>` +
+          `<div><span class="text-slate-400">Family:</span> <span class="font-mono">${escapeHtml(src.family || "unknown")}</span></div>` +
+          `<div><span class="text-slate-400">First seen:</span> <span class="font-mono">${escapeHtml(src.first_seen || "unknown")}</span></div>` +
+          `<div><span class="text-slate-400">List date:</span> <span class="font-mono">${escapeHtml(src.list_date || listDate)}</span></div>` +
+          `</div>`
+        );
+      });
+    }
+    parts.push(`<div class="text-amber-300">A missing hash does not mean the file is safe.</div>`);
+  } else if (status === "error") {
+    parts.push(`<div class="text-amber-300">Hash reputation lookup failed for one or more sources; the model verdict is unchanged.</div>`);
+    parts.push(`<div class="text-amber-300">A missing hash does not mean the file is safe.</div>`);
+  } else if (status === "disabled") {
+    parts.push(`<div class="text-slate-400">Hash reputation add-on is disabled; core model behavior and verdict are unchanged.</div>`);
+  } else {
+    parts.push(`<div class="text-slate-400">No hash reputation result available.</div>`);
+  }
+  detailsEl.innerHTML = parts.join("");
+}
+
 function renderAnalysisResult(data, activeSampleId = null) {
   currentScan = data;
   selectedNodeId = null;
   hoveredNodeId = null;
+  renderHashReputation(data);
 
   document.querySelectorAll(".preset-btn").forEach(btn => {
     const active = activeSampleId && btn.dataset.sampleId === activeSampleId;
@@ -596,6 +709,7 @@ function renderAnalysisError(label, message) {
   document.getElementById("verdict-badge").className = "px-3.5 py-2 rounded-xl border border-rose-500/50 bg-rose-500/15 text-rose-300 font-bold text-xs tracking-wider uppercase flex items-center gap-2";
   document.getElementById("verdict-dot").className = "w-2.5 h-2.5 rounded-full bg-rose-500";
   document.getElementById("verdict-subtitle").textContent = message;
+  renderHashReputation({ hash_reputation: { status: "unavailable" }, model_verdict: "ERROR", overall_verdict: "ERROR" });
 
   updateThresholdGauge({ is_abstention: true });
   document.getElementById("warnings-box").classList.add("hidden");

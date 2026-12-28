@@ -73,6 +73,9 @@ src.zip
 *.iso
 tests/fixtures/*.exe
 
+# Hash reputation local database and exports (never commit)
+/data_v3/hash_reputation/
+
 # Heavy CFG JSON dumps & quarantine folders (>10MB)
 outputs/**/cfgs/
 outputs/test_cfg/

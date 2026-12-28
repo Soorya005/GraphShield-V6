@@ -95,12 +95,24 @@ class ScreeningConfig:
 
 
 @dataclass
+class HashReputationConfig:
+    enabled: bool = True
+    local_db_path: str = "data_v3/hash_reputation/known_bad.sqlite"
+    online_enabled: bool = False
+    vt_min_detections: int = 5
+    cache_ttl_days: int = 7
+    # Optional MalwareBazaar online query; off by default and subject to abuse.ch terms.
+    malwarebazaar_online_enabled: bool = False
+
+
+@dataclass
 class WebAppConfig:
     server: ServerConfig
     models: Dict[str, ModelConfig]
     inference: InferenceConfig
     screening: ScreeningConfig
     notices: Dict[str, str]
+    hash_reputation: HashReputationConfig = field(default_factory=HashReputationConfig)
 
     @classmethod
     def load(cls, config_path: Optional[str] = None) -> WebAppConfig:
@@ -123,10 +135,12 @@ class WebAppConfig:
         scr = ScreeningConfig(**data.get("screening", {}))
         if scr.native_engine not in ("capstone", "angr_v6"):
             raise ValueError(f"Unsupported screening.native_engine '{scr.native_engine}'; expected 'capstone' or 'angr_v6'.")
+        hash_rep = HashReputationConfig(**data.get("hash_reputation", {}))
         return cls(
             server=ServerConfig(**data.get("server", {})),
             models=models,
             inference=InferenceConfig(**data.get("inference", {})),
             screening=scr,
             notices=data.get("notices", {}),
+            hash_reputation=hash_rep,
         )

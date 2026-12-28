@@ -36,6 +36,7 @@ from src.models.upx_unpacker import is_upx_candidate, safe_upx_unpack
 from .bundle import VersionedBundle, extract_and_featurize, predict_ensemble_with_attention
 from .cfg_viz import build_cfg_explainability
 from .config import WebAppConfig
+from .hash_reputation import HashReputation
 from .specialists import DllSpecialist, DotNetSpecialist, NativeCapstoneSpecialist
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -78,6 +79,10 @@ class AnalysisResult:
     scan_id: str = ""
     top_attended_blocks: List[Dict[str, Any]] = field(default_factory=list)
     cfg_graph: Dict[str, Any] = field(default_factory=dict)
+    # Add-on fields: the core model's own verdict is never overwritten.
+    model_verdict: Optional[str] = None
+    overall_verdict: Optional[str] = None
+    hash_reputation: Dict[str, Any] = field(default_factory=dict)
 
 
 SCAN_CACHE_TTL_S = 900.0
@@ -102,6 +107,9 @@ class WebAnalysisPipeline:
         self._scan_cache: OrderedDict[str, Dict[str, Any]] = OrderedDict()
         self._scan_cache_lock = threading.Lock()
         self._job_lock = threading.Lock()
+        self.hash_reputation = HashReputation.from_config(
+            getattr(self.config, "hash_reputation", None)
+        )
         self._load_checkpoints()
 
     @staticmethod
@@ -452,9 +460,38 @@ class WebAnalysisPipeline:
         if triage_mode != "calibrated":
             raise ValueError(f"Unsupported triage_mode '{triage_mode}'; direct mode is closed, use 'calibrated'.")
         with self._job_lock:
-            return self._analyze_binary_locked(
+            res = self._analyze_binary_locked(
                 file_path, arm=arm, provided_graph=provided_graph, triage_mode=triage_mode
             )
+            return self._attach_hash_reputation(res)
+
+    def _attach_hash_reputation(self, res: AnalysisResult) -> AnalysisResult:
+        """Attach the separate hash-reputation add-on without mutating model fields."""
+        from dataclasses import replace
+
+        cfg_hr = getattr(self.config, "hash_reputation", None)
+        effective_enabled = bool(self.hash_reputation.enabled) and bool(
+            getattr(cfg_hr, "enabled", True)
+        )
+        if not effective_enabled:
+            lookup: Dict[str, Any] = {"status": "disabled"}
+        else:
+            try:
+                lookup = self.hash_reputation.lookup(res.sha256)
+            except Exception:
+                # Hash reputation must never block or fail a scan.
+                lookup = {"status": "error", "sources": [], "checked": []}
+        model_verdict = res.model_verdict if res.model_verdict is not None else res.verdict
+        overall_verdict = "MALWARE" if lookup.get("status") == "known_malware" else model_verdict
+        if lookup.get("status") != "disabled":
+            lookup = dict(lookup)
+            lookup.setdefault("list_date", self.hash_reputation.get_list_date())
+        return replace(
+            res,
+            model_verdict=model_verdict,
+            overall_verdict=overall_verdict,
+            hash_reputation=lookup,
+        )
 
     def _analyze_binary_locked(
         self,
@@ -564,6 +601,7 @@ class WebAnalysisPipeline:
                         reason=str(feat_res["error_reason"]),
                         pe_info=pe_info, warnings=list(extra_warnings), t0=t0,
                         angr_time_s=angr_time_s, featurize_time_s=featurize_time_s,
+                        sha256=sha256,
                     )
                 x = feat_res["x"]
                 edge_index = feat_res["edge_index"]
@@ -603,6 +641,7 @@ class WebAnalysisPipeline:
                         reason=str(feat_res["error_reason"]),
                         pe_info=pe_info, warnings=list(extra_warnings), t0=t0,
                         angr_time_s=angr_time_s, featurize_time_s=featurize_time_s,
+                        sha256=sha256,
                     )
                 x = feat_res["x"]
                 edge_index = feat_res["edge_index"]
@@ -636,6 +675,7 @@ class WebAnalysisPipeline:
                 reason=fatal_explanation or code, pe_info=pe_info,
                 warnings=warnings, graph_metrics=graph_metrics, t0=t0,
                 angr_time_s=angr_time_s, featurize_time_s=featurize_time_s,
+                sha256=sha256,
             )
 
         # 3. Neural Inference (3-seed native ensemble or specialist wrapper)
