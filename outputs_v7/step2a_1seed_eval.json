@@ -1,0 +1,570 @@
+{
+  "step": "2a_1seed",
+  "variants_tried": 1,
+  "elapsed_s": 34898.2,
+  "n_pool": 3498,
+  "n_dev": 152,
+  "oof": {
+    "dz_gnn": {
+      "auc_all": 0.9555,
+      "auc_x86": 0.9769,
+      "auc_x64": 0.8918,
+      "bacc_at_0": 0.8838,
+      "fpr_at_0": 0.0733,
+      "tpr_at_0": 0.8409,
+      "by_source_bucket": {
+        "data_v3_raw_mal": {
+          "n": 90,
+          "auc": null,
+          "tpr_at_0": 0.6333,
+          "fpr_at_0": null
+        },
+        "dike": {
+          "n": 934,
+          "auc": 0.997,
+          "tpr_at_0": 0.9738,
+          "fpr_at_0": 0.0433
+        },
+        "hf26_malware": {
+          "n": 260,
+          "auc": null,
+          "tpr_at_0": 0.8385,
+          "fpr_at_0": null
+        },
+        "mb_v7_native": {
+          "n": 51,
+          "auc": null,
+          "tpr_at_0": 0.3333,
+          "fpr_at_0": null
+        },
+        "scoop": {
+          "n": 537,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.1713
+        },
+        "week2_benign": {
+          "n": 142,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.162
+        },
+        "week2_malware": {
+          "n": 138,
+          "auc": null,
+          "tpr_at_0": 0.5797,
+          "fpr_at_0": null
+        },
+        "win_os_local": {
+          "n": 1346,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.0319
+        }
+      }
+    },
+    "dz_gnn_cal": {
+      "auc_all": 0.957,
+      "auc_x86": 0.9783,
+      "auc_x64": 0.8934,
+      "bacc_at_0": 0.8838,
+      "fpr_at_0": 0.0733,
+      "tpr_at_0": 0.8409,
+      "by_source_bucket": {
+        "data_v3_raw_mal": {
+          "n": 90,
+          "auc": null,
+          "tpr_at_0": 0.6333,
+          "fpr_at_0": null
+        },
+        "dike": {
+          "n": 934,
+          "auc": 0.9968,
+          "tpr_at_0": 0.9738,
+          "fpr_at_0": 0.0433
+        },
+        "hf26_malware": {
+          "n": 260,
+          "auc": null,
+          "tpr_at_0": 0.8385,
+          "fpr_at_0": null
+        },
+        "mb_v7_native": {
+          "n": 51,
+          "auc": null,
+          "tpr_at_0": 0.3333,
+          "fpr_at_0": null
+        },
+        "scoop": {
+          "n": 537,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.1713
+        },
+        "week2_benign": {
+          "n": 142,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.162
+        },
+        "week2_malware": {
+          "n": 138,
+          "auc": null,
+          "tpr_at_0": 0.5797,
+          "fpr_at_0": null
+        },
+        "win_os_local": {
+          "n": 1346,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.0319
+        }
+      }
+    },
+    "dz_rf_u": {
+      "auc_all": 0.9669,
+      "auc_x86": 0.9839,
+      "auc_x64": 0.916,
+      "bacc_at_0": 0.8586,
+      "fpr_at_0": 0.0072,
+      "tpr_at_0": 0.7243,
+      "by_source_bucket": {
+        "data_v3_raw_mal": {
+          "n": 90,
+          "auc": null,
+          "tpr_at_0": 0.1667,
+          "fpr_at_0": null
+        },
+        "dike": {
+          "n": 934,
+          "auc": 0.9995,
+          "tpr_at_0": 0.9869,
+          "fpr_at_0": 0.0
+        },
+        "hf26_malware": {
+          "n": 260,
+          "auc": null,
+          "tpr_at_0": 0.7038,
+          "fpr_at_0": null
+        },
+        "mb_v7_native": {
+          "n": 51,
+          "auc": null,
+          "tpr_at_0": 0.1765,
+          "fpr_at_0": null
+        },
+        "scoop": {
+          "n": 537,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.013
+        },
+        "week2_benign": {
+          "n": 142,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.0282
+        },
+        "week2_malware": {
+          "n": 138,
+          "auc": null,
+          "tpr_at_0": 0.1667,
+          "fpr_at_0": null
+        },
+        "win_os_local": {
+          "n": 1346,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.0045
+        }
+      }
+    },
+    "dz_rf_r": {
+      "auc_all": 0.9585,
+      "auc_x86": 0.9813,
+      "auc_x64": 0.8906,
+      "bacc_at_0": 0.8722,
+      "fpr_at_0": 0.0686,
+      "tpr_at_0": 0.813,
+      "by_source_bucket": {
+        "data_v3_raw_mal": {
+          "n": 90,
+          "auc": null,
+          "tpr_at_0": 0.3667,
+          "fpr_at_0": null
+        },
+        "dike": {
+          "n": 934,
+          "auc": 0.9991,
+          "tpr_at_0": 0.9869,
+          "fpr_at_0": 0.0093
+        },
+        "hf26_malware": {
+          "n": 260,
+          "auc": null,
+          "tpr_at_0": 0.8385,
+          "fpr_at_0": null
+        },
+        "mb_v7_native": {
+          "n": 51,
+          "auc": null,
+          "tpr_at_0": 0.3529,
+          "fpr_at_0": null
+        },
+        "scoop": {
+          "n": 537,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.1453
+        },
+        "week2_benign": {
+          "n": 142,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.1197
+        },
+        "week2_malware": {
+          "n": 138,
+          "auc": null,
+          "tpr_at_0": 0.4565,
+          "fpr_at_0": null
+        },
+        "win_os_local": {
+          "n": 1346,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.0468
+        }
+      }
+    },
+    "dz_gbdt": {
+      "auc_all": 0.9602,
+      "auc_x86": 0.9798,
+      "auc_x64": 0.9031,
+      "bacc_at_0": 0.8833,
+      "fpr_at_0": 0.0656,
+      "tpr_at_0": 0.8322,
+      "by_source_bucket": {
+        "data_v3_raw_mal": {
+          "n": 90,
+          "auc": null,
+          "tpr_at_0": 0.4,
+          "fpr_at_0": null
+        },
+        "dike": {
+          "n": 934,
+          "auc": 0.9991,
+          "tpr_at_0": 0.9885,
+          "fpr_at_0": 0.0093
+        },
+        "hf26_malware": {
+          "n": 260,
+          "auc": null,
+          "tpr_at_0": 0.8462,
+          "fpr_at_0": null
+        },
+        "mb_v7_native": {
+          "n": 51,
+          "auc": null,
+          "tpr_at_0": 0.5294,
+          "fpr_at_0": null
+        },
+        "scoop": {
+          "n": 537,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.1583
+        },
+        "week2_benign": {
+          "n": 142,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.1408
+        },
+        "week2_malware": {
+          "n": 138,
+          "auc": null,
+          "tpr_at_0": 0.5072,
+          "fpr_at_0": null
+        },
+        "win_os_local": {
+          "n": 1346,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.0342
+        }
+      }
+    },
+    "trees_dz": {
+      "auc_all": 0.9655,
+      "auc_x86": 0.9829,
+      "auc_x64": 0.913,
+      "bacc_at_0": 0.8821,
+      "fpr_at_0": 0.0324,
+      "tpr_at_0": 0.7965,
+      "by_source_bucket": {
+        "data_v3_raw_mal": {
+          "n": 90,
+          "auc": null,
+          "tpr_at_0": 0.3444,
+          "fpr_at_0": null
+        },
+        "dike": {
+          "n": 934,
+          "auc": 0.9995,
+          "tpr_at_0": 0.9885,
+          "fpr_at_0": 0.0
+        },
+        "hf26_malware": {
+          "n": 260,
+          "auc": null,
+          "tpr_at_0": 0.8038,
+          "fpr_at_0": null
+        },
+        "mb_v7_native": {
+          "n": 51,
+          "auc": null,
+          "tpr_at_0": 0.3725,
+          "fpr_at_0": null
+        },
+        "scoop": {
+          "n": 537,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.0857
+        },
+        "week2_benign": {
+          "n": 142,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.0493
+        },
+        "week2_malware": {
+          "n": 138,
+          "auc": null,
+          "tpr_at_0": 0.3841,
+          "fpr_at_0": null
+        },
+        "win_os_local": {
+          "n": 1346,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.0171
+        }
+      }
+    },
+    "hybrid_dz": {
+      "auc_all": 0.9696,
+      "auc_x86": 0.9856,
+      "auc_x64": 0.9208,
+      "bacc_at_0": 0.8917,
+      "fpr_at_0": 0.0341,
+      "tpr_at_0": 0.8174,
+      "by_source_bucket": {
+        "data_v3_raw_mal": {
+          "n": 90,
+          "auc": null,
+          "tpr_at_0": 0.5111,
+          "fpr_at_0": null
+        },
+        "dike": {
+          "n": 934,
+          "auc": 0.9994,
+          "tpr_at_0": 0.9853,
+          "fpr_at_0": 0.0031
+        },
+        "hf26_malware": {
+          "n": 260,
+          "auc": null,
+          "tpr_at_0": 0.8115,
+          "fpr_at_0": null
+        },
+        "mb_v7_native": {
+          "n": 51,
+          "auc": null,
+          "tpr_at_0": 0.3725,
+          "fpr_at_0": null
+        },
+        "scoop": {
+          "n": 537,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.0894
+        },
+        "week2_benign": {
+          "n": 142,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.0563
+        },
+        "week2_malware": {
+          "n": 138,
+          "auc": null,
+          "tpr_at_0": 0.4493,
+          "fpr_at_0": null
+        },
+        "win_os_local": {
+          "n": 1346,
+          "auc": null,
+          "tpr_at_0": null,
+          "fpr_at_0": 0.0171
+        }
+      }
+    }
+  },
+  "dev152_confirmation": {
+    "dz_gnn": {
+      "auc_all": 0.8382,
+      "auc_x86": 0.8553,
+      "auc_x64": 0.8459,
+      "tp_at_4fp": 37,
+      "fp_at_4fp": 4,
+      "tpr_at_4fp": 0.5286,
+      "thr_at_4fp": -0.3925,
+      "tp_x86_at_4fp": 16,
+      "tp_x64_at_4fp": 21,
+      "tp_at_0": 33,
+      "fp_at_0": 3
+    },
+    "dz_gnn_cal": {
+      "auc_all": 0.8345,
+      "auc_x86": 0.8507,
+      "auc_x64": 0.8435,
+      "tp_at_4fp": 35,
+      "fp_at_4fp": 4,
+      "tpr_at_4fp": 0.5,
+      "thr_at_4fp": -0.1673,
+      "tp_x86_at_4fp": 15,
+      "tp_x64_at_4fp": 20,
+      "tp_at_0": 33,
+      "fp_at_0": 3
+    },
+    "dz_rf_u": {
+      "auc_all": 0.9336,
+      "auc_x86": 0.9213,
+      "auc_x64": 0.9402,
+      "tp_at_4fp": 47,
+      "fp_at_4fp": 4,
+      "tpr_at_4fp": 0.6714,
+      "thr_at_4fp": -0.9366,
+      "tp_x86_at_4fp": 22,
+      "tp_x64_at_4fp": 25,
+      "tp_at_0": 14,
+      "fp_at_0": 0
+    },
+    "dz_rf_r": {
+      "auc_all": 0.8613,
+      "auc_x86": 0.8368,
+      "auc_x64": 0.8856,
+      "tp_at_4fp": 35,
+      "fp_at_4fp": 4,
+      "tpr_at_4fp": 0.5,
+      "thr_at_4fp": -0.0034,
+      "tp_x86_at_4fp": 14,
+      "tp_x64_at_4fp": 21,
+      "tp_at_0": 35,
+      "fp_at_0": 3
+    },
+    "dz_gbdt": {
+      "auc_all": 0.8751,
+      "auc_x86": 0.8669,
+      "auc_x64": 0.8943,
+      "tp_at_4fp": 43,
+      "fp_at_4fp": 4,
+      "tpr_at_4fp": 0.6143,
+      "thr_at_4fp": -0.368,
+      "tp_x86_at_4fp": 16,
+      "tp_x64_at_4fp": 27,
+      "tp_at_0": 34,
+      "fp_at_0": 2
+    },
+    "trees_dz": {
+      "auc_all": 0.9045,
+      "auc_x86": 0.8981,
+      "auc_x64": 0.9187,
+      "tp_at_4fp": 45,
+      "fp_at_4fp": 4,
+      "tpr_at_4fp": 0.6429,
+      "thr_at_4fp": -0.6332,
+      "tp_x86_at_4fp": 19,
+      "tp_x64_at_4fp": 26,
+      "tp_at_0": 30,
+      "fp_at_0": 0
+    },
+    "hybrid_25_75": {
+      "auc_all": 0.9005,
+      "auc_x86": 0.8877,
+      "auc_x64": 0.9144,
+      "tp_at_4fp": 38,
+      "fp_at_4fp": 4,
+      "tpr_at_4fp": 0.5429,
+      "thr_at_4fp": -0.4134,
+      "tp_x86_at_4fp": 16,
+      "tp_x64_at_4fp": 22,
+      "tp_at_0": 33,
+      "fp_at_0": 0
+    }
+  },
+  "fold_metas": [
+    {
+      "fold": 0,
+      "seed": 43,
+      "elapsed_s": 8024.8,
+      "best_epoch": 6,
+      "best_val_bacc": 0.83189,
+      "temperature": 1.4153,
+      "oof_auc_gnn": 0.9613,
+      "oof_auc_rf_u": 0.9676,
+      "oof_auc_gbdt": 0.9662,
+      "dev_auc_gnn": 0.7068
+    },
+    {
+      "fold": 1,
+      "seed": 44,
+      "elapsed_s": 11580.1,
+      "best_epoch": 15,
+      "best_val_bacc": 0.88343,
+      "temperature": 1.6575,
+      "oof_auc_gnn": 0.9705,
+      "oof_auc_rf_u": 0.9738,
+      "oof_auc_gbdt": 0.9696,
+      "dev_auc_gnn": 0.7911
+    },
+    {
+      "fold": 2,
+      "seed": 45,
+      "elapsed_s": 8231.7,
+      "best_epoch": 6,
+      "best_val_bacc": 0.91576,
+      "temperature": 1.3065,
+      "oof_auc_gnn": 0.9477,
+      "oof_auc_rf_u": 0.9729,
+      "oof_auc_gbdt": 0.9677,
+      "dev_auc_gnn": 0.7462
+    },
+    {
+      "fold": 3,
+      "seed": 46,
+      "elapsed_s": 12355.0,
+      "best_epoch": 14,
+      "best_val_bacc": 0.90157,
+      "temperature": 1.6042,
+      "oof_auc_gnn": 0.94,
+      "oof_auc_rf_u": 0.9513,
+      "oof_auc_gbdt": 0.9376,
+      "dev_auc_gnn": 0.8467
+    },
+    {
+      "fold": 4,
+      "seed": 47,
+      "elapsed_s": 14276.2,
+      "best_epoch": 12,
+      "best_val_bacc": 0.89608,
+      "temperature": 1.4818,
+      "oof_auc_gnn": 0.9757,
+      "oof_auc_rf_u": 0.9694,
+      "oof_auc_gbdt": 0.9664,
+      "dev_auc_gnn": 0.7772
+    }
+  ]
+}
