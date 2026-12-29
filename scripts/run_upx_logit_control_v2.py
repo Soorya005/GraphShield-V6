@@ -71,7 +71,7 @@ def main():
     assert len(sha_to_path) == len(upx_96), f"Expected {len(upx_96)} raw files, found {len(sha_to_path)}"
 
     cfg = WebAppConfig.load()
-    pipe = WebAnalysisPipeline(cfg)
+    pipe = WebAnalysisPipeline.for_evaluation(cfg)
 
     work = Path("/tmp/upx_control_orig")
     if work.exists():

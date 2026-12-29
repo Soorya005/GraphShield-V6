@@ -196,7 +196,7 @@ def main() -> int:
     targets, provenance = prepare_official_apps()
     from src.web.pipeline import WebAnalysisPipeline
 
-    pipeline = WebAnalysisPipeline()
+    pipeline = WebAnalysisPipeline.for_evaluation()
     rows = []
     for t in targets:
         p: Path = t["path"]

@@ -24,6 +24,8 @@ import pandas as pd
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, confusion_matrix
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 MANIFEST_PATH = PROJECT_ROOT / "data" / "new_eval_dataset" / "dataset_manifest.csv"
 OUTPUT_DIR = PROJECT_ROOT / "outputs" / "new_dataset_evaluation"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -34,6 +36,8 @@ def main():
     parser.add_argument("--arm", type=str, default="reduced", choices=["reduced", "original"])
     parser.add_argument("--sample", type=str, default=None, help="Evaluate a single sample_id")
     parser.add_argument("--manifest", type=str, default=str(MANIFEST_PATH))
+    parser.add_argument("--checkpoint", type=str, default=None, help="Custom checkpoint path to evaluate")
+    parser.add_argument("--output_name", type=str, default=None, help="Custom output CSV filename")
     args = parser.parse_args()
 
     manifest_p = Path(args.manifest)
@@ -44,6 +48,8 @@ def main():
     df_manifest = pd.read_csv(manifest_p)
     print("=" * 75)
     print(f"EVALUATING GRAPHSHIELD ON NEW DATASET ({args.arm.upper()} ARM)")
+    if args.checkpoint:
+        print(f"Using checkpoint: {args.checkpoint}")
     print(f"Loaded {len(df_manifest)} samples from manifest: {manifest_p.name}")
     print("=" * 75)
 
@@ -51,7 +57,13 @@ def main():
     from src.web.pipeline import WebAnalysisPipeline
 
     config = WebAppConfig.load()
-    pipeline = WebAnalysisPipeline(config)
+    if args.checkpoint:
+        arm_key = f"{args.arm}_arm"
+        if arm_key in config.models:
+            config.models[arm_key].checkpoint_path = args.checkpoint
+            config.models[arm_key].name = f"Custom ({Path(args.checkpoint).stem})"
+
+    pipeline = WebAnalysisPipeline.for_evaluation(config)
 
     records = []
     for _, row in df_manifest.iterrows():
@@ -97,7 +109,8 @@ def main():
         print(f"  {status_sym} {s_id:25s} | True: {row['ground_truth_class']:7s} | Pred: {str(res.verdict):7s} | Decision: {res.decision}")
 
     df_results = pd.DataFrame(records)
-    out_csv = OUTPUT_DIR / f"new_dataset_eval_{args.arm}.csv"
+    out_fname = args.output_name or f"new_dataset_eval_{args.arm}.csv"
+    out_csv = OUTPUT_DIR / out_fname
     df_results.to_csv(out_csv, index=False)
     print(f"\nSaved detailed evaluation report: {out_csv}")
 

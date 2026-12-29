@@ -335,7 +335,7 @@ def main() -> None:
         return
 
     config = WebAppConfig.load()
-    pipe = WebAnalysisPipeline(config=config)
+    pipe = WebAnalysisPipeline.for_evaluation(config=config)
     bundle = pipe.bundles["reduced_arm"]
     torch.set_num_threads(1)
     memory_cap_mb = int(config.inference.memory_cap_mb)

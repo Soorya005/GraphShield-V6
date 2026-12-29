@@ -373,7 +373,7 @@ def main() -> None:
     if not todo:
         print("[ExternalEval] Nothing to do.", flush=True)
     else:
-        pipe = WebAnalysisPipeline()
+        pipe = WebAnalysisPipeline.for_evaluation()
         bundle = pipe.bundles["reduced_arm"]
         print(f"[ExternalEval] Loaded production bundle version={bundle.version}", flush=True)
         t_start = time.perf_counter()

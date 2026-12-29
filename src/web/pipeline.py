@@ -90,8 +90,11 @@ SCAN_CACHE_MAX = 32
 
 
 class WebAnalysisPipeline:
-    def __init__(self, config: Optional[WebAppConfig] = None):
+    def __init__(self, config: Optional[WebAppConfig] = None, *, disable_hash_reputation: bool = False):
         self.config = config or WebAppConfig.load()
+        self._force_hash_off = bool(disable_hash_reputation) or (
+            os.environ.get("GRAPHSHIELD_EVAL_DISABLE_HASH", "").strip().lower() in ("1", "true", "yes")
+        )
         self.screener = GraphStructuralScreener(
             min_nodes=3,
             min_edges=1,
@@ -107,10 +110,17 @@ class WebAnalysisPipeline:
         self._scan_cache: OrderedDict[str, Dict[str, Any]] = OrderedDict()
         self._scan_cache_lock = threading.Lock()
         self._job_lock = threading.Lock()
-        self.hash_reputation = HashReputation.from_config(
-            getattr(self.config, "hash_reputation", None)
+        self.hash_reputation = (
+            HashReputation(enabled=False)
+            if self._force_hash_off
+            else HashReputation.from_config(getattr(self.config, "hash_reputation", None))
         )
         self._load_checkpoints()
+
+    @classmethod
+    def for_evaluation(cls, config: Optional[WebAppConfig] = None) -> "WebAnalysisPipeline":
+        """Construct a pipeline with hash lookup forced OFF for unbiased model evaluation."""
+        return cls(config=config, disable_hash_reputation=True)
 
     @staticmethod
     def _resolve_path(raw_path: Optional[str]) -> Optional[Path]:
@@ -470,8 +480,12 @@ class WebAnalysisPipeline:
         from dataclasses import replace
 
         cfg_hr = getattr(self.config, "hash_reputation", None)
-        effective_enabled = bool(self.hash_reputation.enabled) and bool(
-            getattr(cfg_hr, "enabled", True)
+        env_disabled = os.environ.get("GRAPHSHIELD_EVAL_DISABLE_HASH", "").strip().lower() in ("1", "true", "yes")
+        effective_enabled = (
+            not self._force_hash_off
+            and not env_disabled
+            and bool(self.hash_reputation.enabled)
+            and bool(getattr(cfg_hr, "enabled", True))
         )
         if not effective_enabled:
             lookup: Dict[str, Any] = {"status": "disabled"}

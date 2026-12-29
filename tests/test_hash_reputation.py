@@ -538,3 +538,103 @@ def test_api_hash_match_fields_logging_and_no_key_leaks(tmp_path: Path, monkeypa
         pipe._result_cache.update(old_cache)
         pipe._find_cached_cfg = old_find
         pipe.hash_reputation = old_hr
+
+
+def test_hash_lookup_uses_original_bytes_not_upx_unpacked_bytes(tmp_path: Path, monkeypatch):
+    """Hash lookup must match the SHA-256 of the ORIGINAL uploaded file, not UPX-unpacked bytes."""
+    import numpy as np
+    import src.web.pipeline as pipe_mod
+
+    orig_bin = tmp_path / "packed_sample.exe"
+    orig_bin.write_bytes(PASS2.read_bytes() + b"\x00UPX_ORIG_MARKER")
+    unpacked_bin = tmp_path / "unpacked_sample.exe"
+    unpacked_bin.write_bytes(PASS2.read_bytes())
+
+    orig_sha = hashlib.sha256(orig_bin.read_bytes()).hexdigest().lower()
+    unpacked_sha = hashlib.sha256(unpacked_bin.read_bytes()).hexdigest().lower()
+    assert orig_sha != unpacked_sha
+
+    cfg = WebAppConfig.load()
+    cfg.screening.unpack_upx = True
+    pipe = pipe_mod.WebAnalysisPipeline(cfg)
+
+    def fake_prescreen(p: Path, arm: str, t0: float, sha256: str):
+        if Path(p).resolve() == orig_bin.resolve():
+            ab = pipe._abstain_result(
+                filename=orig_bin.name,
+                arm=arm,
+                code="PACKED",
+                reason="Packed stub",
+                pe_info={"is_pe": True, "is_packed": True, "packed_reason": "UPX0"},
+                t0=t0,
+                sha256=sha256,
+            )
+            return {"is_pe": True, "is_packed": True, "packed_reason": "UPX0", "arch_key": "x86"}, ab
+        return {"is_pe": True, "is_packed": False, "arch_key": "x86"}, None
+
+    monkeypatch.setattr(pipe, "_prescreen_binary", fake_prescreen)
+    monkeypatch.setattr(pipe_mod, "is_upx_candidate", lambda pe: True)
+    monkeypatch.setattr(
+        pipe_mod,
+        "safe_upx_unpack",
+        lambda src, td, max_unpacked_mb=15.0: type("UpxR", (), {"ok": True, "unpacked_path": str(unpacked_bin), "reason": "ok"})(),
+    )
+    if pipe.native_capstone is not None:
+        monkeypatch.setattr(
+            pipe.native_capstone,
+            "extract_and_featurize_pe",
+            lambda fp, max_nodes_abstain=150000: pipe_mod.extract_and_featurize(
+                pipe.native_capstone.bundle, cfg_dict=SAMPLE_CFG, reduce_pcc=True, max_nodes_abstain=max_nodes_abstain
+            ),
+        )
+        monkeypatch.setattr(
+            pipe.native_capstone,
+            "score_for_arch",
+            lambda x, ei, ak: {
+                "mean_z0": 0.5,
+                "mean_z1": -0.5,
+                "mean_delta_z": -1.0,
+                "seed_delta_zs": [-1.0, -1.0, -1.0],
+                "mean_p_ben": 0.7311,
+                "mean_p_mal": 0.2689,
+                "mean_attention": np.full(int(x.shape[0]), 1.0 / max(1, int(x.shape[0])), dtype=np.float32),
+            },
+        )
+
+    # Case 1: Only original packed SHA is in DB -> known_malware hit & overall_verdict MALWARE
+    db_orig = _seed_db(tmp_path / "orig.sqlite", [(orig_sha, "PackedOrig", "2026-12-28", "test_only")])
+    pipe.hash_reputation = HashReputation(enabled=True, local_db_path=str(db_orig), online_enabled=False)
+    pipe._result_cache.clear()
+    res_orig = pipe.analyze_binary(str(orig_bin))
+    assert res_orig.sha256 == orig_sha
+    assert res_orig.hash_reputation["status"] == "known_malware"
+    assert res_orig.overall_verdict == "MALWARE"
+    assert res_orig.model_verdict == res_orig.verdict
+
+    # Case 2: Only unpacked SHA is in DB -> must NOT match original upload hash
+    db_unp = _seed_db(tmp_path / "unpacked.sqlite", [(unpacked_sha, "UnpackedOnly", "2026-12-28", "test_only")])
+    pipe.hash_reputation = HashReputation(enabled=True, local_db_path=str(db_unp), online_enabled=False)
+    pipe._result_cache.clear()
+    res_unp = pipe.analyze_binary(str(orig_bin))
+    assert res_unp.sha256 == orig_sha
+    assert res_unp.hash_reputation["status"] == "no_match"
+    assert res_unp.overall_verdict == res_unp.model_verdict
+
+
+def test_eval_guard_forces_hash_lookup_off(tmp_path: Path):
+    """WebAnalysisPipeline.for_evaluation() must force hash lookup OFF even if config enables it."""
+    import numpy as np
+    import src.web.pipeline as pipe_mod
+
+    db = _seed_db(tmp_path / "eval_guard.sqlite", [(PASS2_SHA, "EvalLeakFam", "2026-12-28", "test_only")])
+    cfg = WebAppConfig.load()
+    cfg.hash_reputation.enabled = True
+    cfg.hash_reputation.online_enabled = True
+    cfg.hash_reputation.local_db_path = str(db)
+
+    pipe = pipe_mod.WebAnalysisPipeline.for_evaluation(cfg)
+    feat_b = pipe.native_capstone.bundle if pipe.native_capstone is not None else pipe.bundles["reduced_arm"]
+    feat = extract_and_featurize(feat_b, cfg_dict=SAMPLE_CFG, reduce_pcc=True)
+    res = pipe.analyze_binary(str(PASS2), provided_graph=(feat["x"], feat["edge_index"]))
+    assert res.hash_reputation == {"status": "disabled"}
+    assert res.overall_verdict == res.model_verdict

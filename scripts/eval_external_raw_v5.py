@@ -65,7 +65,7 @@ def main() -> None:
     n_ben = sum(1 for t in targets if t["y_true"] == 0)
     print(f"[ExternalEval] Collected {n_mal} external raw malware + {n_ben} previously seen dev benign PEs", flush=True)
 
-    pipe = WebAnalysisPipeline()
+    pipe = WebAnalysisPipeline.for_evaluation()
     rows: List[Dict[str, Any]] = []
     t0 = time.perf_counter()
     for i, t in enumerate(targets, 1):

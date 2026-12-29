@@ -140,7 +140,7 @@ def main():
     args = parser.parse_args()
 
     cfg = WebAppConfig.load()
-    pipe = WebAnalysisPipeline(cfg)
+    pipe = WebAnalysisPipeline.for_evaluation(cfg)
 
     ben_files = _gather_benign_candidates(args.n_benign)
     mal_files = _gather_malware_candidates(args.n_malware)

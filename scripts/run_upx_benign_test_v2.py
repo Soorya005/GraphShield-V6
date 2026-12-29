@@ -71,7 +71,7 @@ def _find_holdout_raw_files(n_target: int = 100) -> List[tuple[str, Path]]:
 def main():
     t0 = time.perf_counter()
     cfg = WebAppConfig.load()
-    pipe = WebAnalysisPipeline(cfg)
+    pipe = WebAnalysisPipeline.for_evaluation(cfg)
 
     out_dir = WIN_OUT_V2 if WIN_OUT_V2.exists() else (PROJECT_ROOT / "outputs_v2")
     demo_upx_dir = out_dir / "demo_upx_samples"

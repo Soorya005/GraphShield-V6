@@ -648,7 +648,7 @@ def score_holdout_v2() -> int:
 
     from src.web.pipeline import WebAnalysisPipeline
 
-    pipeline = WebAnalysisPipeline()
+    pipeline = WebAnalysisPipeline.for_evaluation()
     scored = []
     for r in ho.itertuples(index=False):
         res = pipeline.analyze_binary(str(r.staged_path), arm="reduced")

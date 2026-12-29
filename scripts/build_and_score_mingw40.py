@@ -337,7 +337,7 @@ def _score_engine(rows: List[Dict[str, Any]], engine: str) -> List[Dict[str, Any
     cfg.screening.enable_native_capstone = (engine == "capstone")
     # Evaluate raw engine calibration directly while also recording guarded verdict separately.
     cfg.screening.native_benign_to_review = False
-    pipe = WebAnalysisPipeline(cfg)
+    pipe = WebAnalysisPipeline.for_evaluation(cfg)
 
     results: List[Dict[str, Any]] = []
     for r in rows:

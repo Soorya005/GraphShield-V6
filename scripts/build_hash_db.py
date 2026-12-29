@@ -19,14 +19,16 @@ from __future__ import annotations
 
 import argparse
 import csv
+import io
 import json
 import os
 import re
 import sqlite3
 import sys
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -174,163 +176,180 @@ def _find_delimiter(header_line: str) -> Optional[str]:
     return best[1] if best else None
 
 
-def _extract_header_and_data_lines(text: str) -> Tuple[Optional[str], Optional[str], List[str]]:
-    """Separate comments/data, recognizing commented CSV headers such as ``# "sha256_hash",...``."""
+def _iter_source_lines(path: Path) -> Iterator[str]:
+    """Stream lines from a plain text/CSV file or the first text/CSV entry inside a .zip."""
+    if path.suffix.lower() == ".zip":
+        with zipfile.ZipFile(path, "r") as zf:
+            members = [m for m in zf.infolist() if not m.is_dir()]
+            preferred = [m for m in members if m.filename.lower().endswith((".csv", ".txt"))] or members
+            for m in preferred[:1]:
+                with zf.open(m, "r") as raw_fh:
+                    wrapper = io.TextIOWrapper(raw_fh, encoding="utf-8-sig", errors="replace")
+                    for line in wrapper:
+                        yield line
+        return
+    with path.open("r", encoding="utf-8-sig", errors="replace") as fh:
+        for line in fh:
+            yield line
+
+
+def _stream_tolerant_records(path: Path) -> Iterator[Dict[str, Any]]:
+    """Stream row dicts line-by-line in O(1) memory from CSV/TSV/semicolon/text/ZIP files."""
     header_line: Optional[str] = None
     header_delim: Optional[str] = None
-    data_lines: List[str] = []
-    for raw in text.splitlines():
+    header_decided = False
+    sha_idx: Optional[int] = None
+    fam_idx: Optional[int] = None
+    first_idx: Optional[int] = None
+    src_idx: Optional[int] = None
+    det_idx: Optional[int] = None
+    label_idx: Optional[int] = None
+    fallback_delim: Optional[str] = None
+
+    for raw in _iter_source_lines(path):
         stripped = raw.strip()
-        if not stripped:
-            continue
-        if stripped.startswith("//"):
+        if not stripped or stripped.startswith("//"):
             continue
         if stripped.startswith("#"):
-            # MalwareBazaar comments its CSV header as: # "first_seen_utc","sha256_hash",...
-            if header_line is None:
+            if not header_decided and header_line is None:
                 candidate = stripped.lstrip("#").strip()
-                if candidate:
-                    delim = _find_delimiter(candidate)
-                    if delim is not None:
-                        try:
-                            fields = next(csv.reader([candidate], delimiter=delim, skipinitialspace=True))
-                        except Exception:
-                            fields = []
-                        norm_fields = [_norm_header(_clean_field(f)) for f in fields]
-                        if len(norm_fields) > 1 and any(k in norm_fields for k in _SHA_KEYS):
-                            header_line = candidate
-                            header_delim = delim
+                delim = _find_delimiter(candidate) if candidate else None
+                if delim is not None:
+                    try:
+                        fields = next(csv.reader([candidate], delimiter=delim, skipinitialspace=True))
+                    except Exception:
+                        fields = []
+                    norm_fields = [_norm_header(_clean_field(f)) for f in fields]
+                    if len(norm_fields) > 1 and any(k in norm_fields for k in _SHA_KEYS):
+                        header_line = candidate
+                        header_delim = delim
             continue
-        data_lines.append(raw)
-    return header_line, header_delim, data_lines
+
+        if not header_decided:
+            header_decided = True
+            consumed_first_as_header = False
+            if header_line is None:
+                delim = _find_delimiter(raw)
+                try:
+                    first_fields = (
+                        next(csv.reader([raw], delimiter=delim, skipinitialspace=True))
+                        if delim is not None
+                        else [raw]
+                    )
+                except Exception:
+                    first_fields = [raw]
+                first_norm = [_norm_header(_clean_field(f)) for f in first_fields]
+                has_sha = any(k in first_norm for k in _SHA_KEYS)
+                looks_like_header = has_sha or (
+                    delim is not None
+                    and any(
+                        tok in " ".join(first_norm)
+                        for tok in ("sha256", "signature", "family", "label", "first_seen", "hash")
+                    )
+                    and _normalize_hash(first_fields[0] if first_fields else "") is None
+                )
+                if looks_like_header:
+                    header_line = raw
+                    header_delim = delim
+                    consumed_first_as_header = True
+
+            if header_line is not None and header_delim is not None:
+                header_fields = next(csv.reader([header_line], delimiter=header_delim, skipinitialspace=True))
+                header_map: Dict[str, int] = {}
+                for idx, name in enumerate(header_fields):
+                    key = _norm_header(name)
+                    if key and key not in header_map:
+                        header_map[key] = idx
+                sha_idx = _pick_key(header_map, _SHA_KEYS)
+                fam_idx = _pick_key(header_map, _FAMILY_KEYS)
+                first_idx = _pick_key(header_map, _FIRST_SEEN_KEYS)
+                src_idx = _pick_key(header_map, _SOURCE_KEYS)
+                det_idx = _pick_key(header_map, _DETECTIONS_KEYS)
+                label_idx = _pick_key(header_map, _LABEL_KEYS)
+                if sha_idx is None:
+                    header_line = None
+                    header_delim = None
+            if consumed_first_as_header and header_line is not None:
+                continue
+
+        if header_line is not None and header_delim is not None and sha_idx is not None:
+            try:
+                fields = next(csv.reader([raw], delimiter=header_delim, skipinitialspace=True))
+            except Exception:
+                yield {"_malformed": True}
+                continue
+            fields = [_clean_field(f) for f in fields]
+            if not fields or all(f == "" for f in fields):
+                continue
+
+            def _get(idx: Optional[int]) -> Any:
+                return fields[idx] if (idx is not None and 0 <= idx < len(fields)) else None
+
+            yield {
+                "sha256": _get(sha_idx),
+                "family": _get(fam_idx),
+                "first_seen": _get(first_idx),
+                "source": _get(src_idx),
+                "detections": _get(det_idx),
+                "label": _get(label_idx),
+            }
+        else:
+            if fallback_delim is None:
+                fallback_delim = _find_delimiter(raw) or ""
+            row_delim = fallback_delim or _find_delimiter(raw)
+            try:
+                fields = (
+                    next(csv.reader([raw], delimiter=row_delim, skipinitialspace=True))
+                    if row_delim
+                    else raw.split()
+                )
+            except Exception:
+                yield {"_malformed": True}
+                continue
+            fields = [_clean_field(f) for f in fields]
+            if not fields or all(f == "" for f in fields):
+                continue
+            yield {
+                "sha256": fields[0] if len(fields) > 0 else None,
+                "family": fields[1] if len(fields) > 1 else None,
+                "first_seen": fields[2] if len(fields) > 2 else None,
+                "source": fields[3] if len(fields) > 3 else None,
+                "detections": fields[4] if len(fields) > 4 else None,
+                "label": None,
+            }
 
 
 def _iter_tolerant_records(path: Path) -> Tuple[List[Dict[str, Any]], int]:
-    """Parse a tolerant CSV/text export into raw row dicts.
-
-    Returns (records, malformed_unparseable_row_count).
-    """
-    text = path.read_text(encoding="utf-8-sig", errors="replace")
-    header_line, header_delim, data_lines = _extract_header_and_data_lines(text)
-    if not data_lines and header_line is None:
-        return [], 0
-
-    records: List[Dict[str, Any]] = []
-
-    if header_line is None:
-        # No commented header; maybe the first data line is an uncommented header.
-        first = data_lines[0] if data_lines else ""
-        delim = _find_delimiter(first)
-        first_fields = (
-            next(csv.reader([first], delimiter=delim, skipinitialspace=True))
-            if delim is not None
-            else [first]
-        )
-        first_fields_norm = [_norm_header(_clean_field(f)) for f in first_fields]
-        has_sha_header = any(k in first_fields_norm for k in _SHA_KEYS)
-        looks_like_header = has_sha_header or (
-            delim is not None
-            and any(
-                tok in " ".join(first_fields_norm)
-                for tok in ("sha256", "signature", "family", "label", "first_seen", "hash")
-            )
-            and _normalize_hash(first_fields[0] if first_fields else "") is None
-        )
-        if looks_like_header:
-            header_line = first
-            header_delim = delim
-            data_lines = data_lines[1:]
-
-    if header_line is not None and header_delim is not None:
-        header_fields = next(csv.reader([header_line], delimiter=header_delim, skipinitialspace=True))
-        header_map: Dict[str, int] = {}
-        for idx, name in enumerate(header_fields):
-            key = _norm_header(name)
-            if key and key not in header_map:
-                header_map[key] = idx
-        sha_idx = _pick_key(header_map, _SHA_KEYS)
-        fam_idx = _pick_key(header_map, _FAMILY_KEYS)
-        first_idx = _pick_key(header_map, _FIRST_SEEN_KEYS)
-        src_idx = _pick_key(header_map, _SOURCE_KEYS)
-        det_idx = _pick_key(header_map, _DETECTIONS_KEYS)
-        label_idx = _pick_key(header_map, _LABEL_KEYS)
-
-        if sha_idx is not None:
-            for raw in data_lines:
-                if not raw.strip() or raw.lstrip().startswith(("#", "//")):
-                    continue
-                try:
-                    fields = next(csv.reader([raw], delimiter=header_delim, skipinitialspace=True))
-                except Exception:
-                    records.append({"_malformed": True})
-                    continue
-                fields = [_clean_field(f) for f in fields]
-                if not fields or all(f == "" for f in fields):
-                    continue
-
-                def _get(idx: Optional[int]) -> Any:
-                    if idx is None or idx < 0 or idx >= len(fields):
-                        return None
-                    return fields[idx]
-
-                records.append({
-                    "sha256": _get(sha_idx),
-                    "family": _get(fam_idx),
-                    "first_seen": _get(first_idx),
-                    "source": _get(src_idx),
-                    "detections": _get(det_idx),
-                    "label": _get(label_idx),
-                })
-            return records, 0
-        # Header did not identify a recognized hash column; fall through to positional parsing.
-
-    # Headerless text/CSV/TSV/semicolon list.
-    delim = _find_delimiter(data_lines[0]) if data_lines else None
-    for raw in data_lines:
-        if not raw.strip() or raw.lstrip().startswith(("#", "//")):
-            continue
-        row_delim = delim or _find_delimiter(raw)
-        try:
-            fields = (
-                next(csv.reader([raw], delimiter=row_delim, skipinitialspace=True))
-                if row_delim is not None
-                else raw.split()
-            )
-        except Exception:
-            records.append({"_malformed": True})
-            continue
-        fields = [_clean_field(f) for f in fields]
-        if not fields or all(f == "" for f in fields):
-            continue
-        records.append({
-            "sha256": fields[0] if len(fields) > 0 else None,
-            "family": fields[1] if len(fields) > 1 else None,
-            "first_seen": fields[2] if len(fields) > 2 else None,
-            "source": fields[3] if len(fields) > 3 else None,
-            "detections": fields[4] if len(fields) > 4 else None,
-            "label": None,
-        })
-    return records, 0
+    """Compatibility helper returning materialized list of streamed records."""
+    return list(_stream_tolerant_records(path)), 0
 
 
-def _upsert_known_bad(
+_BATCH_SIZE = 20_000
+
+
+def _flush_batch(
     conn: sqlite3.Connection,
-    *,
-    sha256: str,
-    family: Optional[str],
-    first_seen: Optional[str],
-    source: str,
-    detections: Optional[int],
-) -> bool:
-    """Insert row; return True if it was a new row, False if duplicate."""
-    cur = conn.execute(
+    batch: List[Tuple[str, Optional[str], Optional[str], str, Optional[int]]],
+    file_stats: Dict[str, Any],
+) -> None:
+    if not batch:
+        return
+    before = conn.total_changes
+    conn.executemany(
         """
         INSERT OR IGNORE INTO known_bad (sha256, family, first_seen, source, detections)
         VALUES (?, ?, ?, ?, ?)
         """,
-        (sha256, family, first_seen, source, detections),
+        batch,
     )
-    return cur.rowcount > 0
+    inserted = conn.total_changes - before
+    dups = len(batch) - inserted
+    file_stats["loaded"] += inserted
+    if dups > 0:
+        file_stats["duplicates"] += dups
+        file_stats["skipped"] += dups
+        file_stats["reasons"]["duplicate_sha256"] = file_stats["reasons"].get("duplicate_sha256", 0) + dups
+    batch.clear()
 
 
 def _ingest_file(
@@ -340,7 +359,7 @@ def _ingest_file(
     kind: str,
     default_source: str,
 ) -> Dict[str, Any]:
-    """Ingest one manifest or export file into known_bad; return per-file stats."""
+    """Stream-ingest one manifest or export file into known_bad; return per-file stats."""
     file_stats: Dict[str, Any] = {
         "path": str(path),
         "kind": kind,
@@ -354,69 +373,99 @@ def _ingest_file(
         file_stats["skipped"] += 1
         file_stats["reasons"][reason] = file_stats["reasons"].get(reason, 0) + 1
 
+    batch: List[Tuple[str, Optional[str], Optional[str], str, Optional[int]]] = []
+    saw_any = False
+    saw_label = False
+    buffered_manifest_rows: List[Dict[str, Any]] = []
+    checked_manifest_header = kind != "manifest"
+    manifest_has_no_label = False
+
     try:
-        records, malformed = _iter_tolerant_records(path)
+        for rec in _stream_tolerant_records(path):
+            saw_any = True
+            if rec.get("_malformed"):
+                _skip("malformed_row")
+                continue
+            if manifest_has_no_label:
+                _skip("no_label_column")
+                continue
+
+            if not checked_manifest_header:
+                buffered_manifest_rows.append(rec)
+                if "label" in rec and rec.get("label") is not None and str(rec.get("label", "")).strip() != "":
+                    saw_label = True
+                if len(buffered_manifest_rows) < 64 and not saw_label:
+                    continue
+                if not saw_label:
+                    for _ in buffered_manifest_rows:
+                        _skip("no_label_column")
+                    buffered_manifest_rows.clear()
+                    manifest_has_no_label = True
+                    continue
+                checked_manifest_header = True
+                pending = buffered_manifest_rows
+                buffered_manifest_rows = []
+            else:
+                pending = [rec]
+
+            for item in pending:
+                if kind == "manifest":
+                    is_mal = _label_is_malware(item.get("label"))
+                    if is_mal is False:
+                        _skip("non_malware_label")
+                        continue
+                    if is_mal is None:
+                        _skip("missing_or_unknown_label")
+                        continue
+                elif item.get("label") is not None and str(item.get("label")).strip() != "":
+                    if _label_is_malware(item.get("label")) is False:
+                        _skip("non_malware_label")
+                        continue
+
+                sha = _normalize_hash(item.get("sha256"))
+                if sha is None:
+                    _skip("invalid_sha256")
+                    continue
+
+                batch.append((
+                    sha,
+                    _clean_text(item.get("family")),
+                    _normalize_first_seen(item.get("first_seen")),
+                    _clean_text(item.get("source")) or default_source,
+                    _parse_detections(item.get("detections")),
+                ))
+                if len(batch) >= _BATCH_SIZE:
+                    _flush_batch(conn, batch, file_stats)
+
+        if not saw_any:
+            return file_stats
+        if buffered_manifest_rows:
+            if not saw_label:
+                for _ in buffered_manifest_rows:
+                    _skip("no_label_column")
+            else:
+                for item in buffered_manifest_rows:
+                    is_mal = _label_is_malware(item.get("label"))
+                    if is_mal is False:
+                        _skip("non_malware_label")
+                        continue
+                    if is_mal is None:
+                        _skip("missing_or_unknown_label")
+                        continue
+                    sha = _normalize_hash(item.get("sha256"))
+                    if sha is None:
+                        _skip("invalid_sha256")
+                        continue
+                    batch.append((
+                        sha,
+                        _clean_text(item.get("family")),
+                        _normalize_first_seen(item.get("first_seen")),
+                        _clean_text(item.get("source")) or default_source,
+                        _parse_detections(item.get("detections")),
+                    ))
+        _flush_batch(conn, batch, file_stats)
     except Exception as exc:
         file_stats["error"] = str(exc)
-        return file_stats
-
-    for _ in range(malformed):
-        _skip("malformed_row")
-
-    if kind == "manifest":
-        # Manifests may lack a label column entirely; do not treat unlabeled rows as malware.
-        if not records:
-            return file_stats
-        has_any_label = any(
-            isinstance(r, dict) and "label" in r and str(r.get("label", "")).strip() != ""
-            for r in records
-        )
-        if not has_any_label:
-            for _ in records:
-                _skip("no_label_column")
-            return file_stats
-
-    for rec in records:
-        if rec.get("_malformed"):
-            continue
-        if kind == "manifest":
-            is_mal = _label_is_malware(rec.get("label"))
-            if is_mal is False:
-                _skip("non_malware_label")
-                continue
-            if is_mal is None:
-                _skip("missing_or_unknown_label")
-                continue
-        elif rec.get("label") is not None and str(rec.get("label")).strip() != "":
-            # An export is malware by default, but honour an explicit benign label if present.
-            if _label_is_malware(rec.get("label")) is False:
-                _skip("non_malware_label")
-                continue
-
-        sha = _normalize_hash(rec.get("sha256"))
-        if sha is None:
-            _skip("invalid_sha256")
-            continue
-
-        family = _clean_text(rec.get("family"))
-        first_seen = _normalize_first_seen(rec.get("first_seen"))
-        source = _clean_text(rec.get("source")) or default_source
-        detections = _parse_detections(rec.get("detections"))
-
-        inserted = _upsert_known_bad(
-            conn,
-            sha256=sha,
-            family=family,
-            first_seen=first_seen,
-            source=source,
-            detections=detections,
-        )
-        if inserted:
-            file_stats["loaded"] += 1
-        else:
-            file_stats["duplicates"] += 1
-            _skip("duplicate_sha256")
-
     return file_stats
 
 
@@ -483,6 +532,9 @@ def build_database(
 
     conn = sqlite3.connect(str(db), timeout=10.0)
     try:
+        conn.execute("PRAGMA synchronous = OFF")
+        conn.execute("PRAGMA temp_store = MEMORY")
+        conn.execute("PRAGMA cache_size = -65536")
         ensure_schema(conn)
         conn.execute("DELETE FROM known_bad")
         conn.execute("DELETE FROM meta")
