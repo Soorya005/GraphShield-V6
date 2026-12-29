@@ -699,6 +699,31 @@ function renderEvidence(data) {
       yaraDetail.textContent = yara.detail || "Unavailable";
     }
   }
+
+  const aux = ev.pe_aux || {};
+  const auxBadge = document.getElementById("ev-aux-badge");
+  const auxDetail = document.getElementById("ev-aux-detail");
+  if (auxBadge && auxDetail) {
+    if (aux.status === "ok" && aux.p_malware !== null && aux.p_malware !== undefined) {
+      const pct = Math.round(Number(aux.p_malware) * 100);
+      const lvl = String(aux.level || "low").toLowerCase();
+      const cls = {
+        high: "bg-[#f85149]/15 border-[#f85149]/40 text-[#f85149]",
+        elevated: "bg-[#d29922]/15 border-[#d29922]/40 text-[#d29922]",
+        low: "bg-surface-850 border-surface-600 text-[#8b949e]",
+      }[lvl] || "bg-surface-850 border-surface-700 text-[#8b949e]";
+      auxBadge.textContent = `${pct}% MAL`;
+      auxBadge.className = `font-mono text-[10px] px-1.5 py-0.5 rounded border tabular ${cls}`;
+      const s = aux.signals || {};
+      auxDetail.innerHTML =
+        `<div class="font-mono text-[10px] text-[#e6edf3]">ent:${escapeHtml(s.max_entropy ?? "-")} · rwx:${escapeHtml(s.rwx_sections ?? "-")} · susp_api:${escapeHtml(s.suspicious_apis ?? "-")} · imp:${escapeHtml(s.imports ?? "-")} · sig:${s.signed ? "yes" : "no"}</div>` +
+        `<div class="text-[10px] text-[#6e7681]">Auxiliary 24D PE model (info only; never overrides verdict).</div>`;
+    } else {
+      auxBadge.textContent = String(aux.status || "unavailable").toUpperCase();
+      auxBadge.className = "font-mono text-[10px] px-1.5 py-0.5 rounded border bg-surface-850 border-surface-700 text-[#6e7681]";
+      auxDetail.textContent = aux.detail || "Unavailable";
+    }
+  }
 }
 
 function renderAnalysisResult(data) {

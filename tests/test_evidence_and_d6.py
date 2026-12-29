@@ -8,7 +8,7 @@ import numpy as np
 
 from src.web.bundle import extract_and_featurize
 from src.web.config import WebAppConfig
-from src.web.evidence import check_authenticode, scan_yara
+from src.web.evidence import check_authenticode, scan_yara, score_pe_aux
 from src.web.pipeline import WebAnalysisPipeline
 
 PASS2 = Path(__file__).resolve().parent / "fixtures" / "pass_2.exe"
@@ -113,3 +113,12 @@ def test_pipeline_evidence_and_d6_leaning_never_override(tmp_path: Path, monkeyp
     assert res_mal.overall_verdict == "REVIEW"
     assert res_mal.review_leaning == "likely_malware"
     assert res_mal.review_leaning_confidence is not None and res_mal.review_leaning_confidence > 0.5
+    assert res_mal.evidence["pe_aux"]["status"] == "ok"
+
+
+def test_pe_aux_evidence_signal():
+    res = score_pe_aux(str(PASS2))
+    assert res["status"] == "ok"
+    assert 0.0 <= float(res["p_malware"]) <= 1.0
+    assert res["level"] in ("low", "elevated", "high")
+    assert "max_entropy" in res["signals"]

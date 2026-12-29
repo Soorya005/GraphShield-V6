@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -11,7 +12,56 @@ from typing import Any, Dict, List, Optional, Tuple
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_YARA_RULES = PROJECT_ROOT / "config" / "yara" / "graphshield_basic.yar"
+DEFAULT_PE_AUX_MODEL = PROJECT_ROOT / "models_v7_2_c2" / "pe_aux_gbdt.joblib"
 _MAX_YARA_SCAN_BYTES = 50 * 1024 * 1024
+_PE_AUX_MODEL: Any = None
+_PE_AUX_LOAD_ATTEMPTED = False
+
+
+def _load_pe_aux_model() -> Any:
+    global _PE_AUX_MODEL, _PE_AUX_LOAD_ATTEMPTED
+    if not _PE_AUX_LOAD_ATTEMPTED:
+        _PE_AUX_LOAD_ATTEMPTED = True
+        if DEFAULT_PE_AUX_MODEL.exists():
+            try:
+                import joblib
+
+                _PE_AUX_MODEL = joblib.load(DEFAULT_PE_AUX_MODEL)
+            except Exception:
+                _PE_AUX_MODEL = None
+    return _PE_AUX_MODEL
+
+
+def score_pe_aux(file_path: str) -> Dict[str, Any]:
+    """Score 24D auxiliary PE-header/import/entropy features as non-overriding evidence."""
+    model = _load_pe_aux_model()
+    if model is None:
+        return {"status": "unavailable", "p_malware": None, "detail": "AuxPE model not loaded."}
+    p = Path(file_path)
+    if not p.exists():
+        return {"status": "error", "p_malware": None, "detail": "File not found."}
+    try:
+        import numpy as np
+        from src.features.pe_aux import extract_pe_aux_features
+
+        res = extract_pe_aux_features(str(p))
+        vec = res["features"]
+        prob = float(model.predict_proba(np.asarray([vec], dtype=np.float32))[0, 1])
+        return {
+            "status": "ok",
+            "model": "pe_aux_gbdt",
+            "p_malware": round(prob, 4),
+            "level": "high" if prob >= 0.8 else ("elevated" if prob >= 0.4 else "low"),
+            "signals": {
+                "max_entropy": round(float(vec[10]), 2),
+                "rwx_sections": int(vec[16]),
+                "suspicious_apis": int(vec[19]),
+                "imports": int(round(math.expm1(float(vec[18])))),
+                "signed": bool(vec[21] >= 0.5),
+            },
+        }
+    except Exception as exc:
+        return {"status": "error", "p_malware": None, "detail": str(exc)[:240]}
 
 
 def check_authenticode(file_path: str, timeout_s: int = 5) -> Dict[str, Any]:
@@ -155,8 +205,9 @@ def scan_yara(file_path: str, rules_path: Optional[Path] = None) -> Dict[str, An
 
 
 def collect_evidence(file_path: str) -> Dict[str, Any]:
-    """Collect non-overriding Authenticode and YARA evidence for a scanned PE."""
+    """Collect non-overriding Authenticode, YARA, and auxiliary PE-header evidence for a scanned PE."""
     return {
         "authenticode": check_authenticode(file_path),
         "yara": scan_yara(file_path),
+        "pe_aux": score_pe_aux(file_path),
     }
