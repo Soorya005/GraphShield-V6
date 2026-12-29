@@ -1,6 +1,4 @@
-// GraphShield v6 Threat Analyst Workbench — Live FastAPI Client
-
-const QUICK_SAMPLE_IDS = ["fareit", "runas_x64", "tcpview", "upx_packed_demo"];
+// GraphShield PE Malware Analyzer — Clean FastAPI Client
 
 let currentScan = null;
 let currentTarget = null;
@@ -260,13 +258,15 @@ function updateThresholdGauge(data) {
   const pLow = pct(low);
   const pHigh = pct(high);
 
-  document.getElementById("label-zone-benign").textContent = `Benign < ${low.toFixed(2)}`;
+  const fmtSigned = v => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`;
+  const fmtSigned3 = v => `${v >= 0 ? "+" : ""}${v.toFixed(3)}`;
+  document.getElementById("label-zone-benign").textContent = `Benign < ${fmtSigned(low)}`;
   document.getElementById("label-zone-review").textContent = low === high
-    ? `Direct (\u0394z = ${low.toFixed(2)})`
-    : `Review [${low.toFixed(2)}, +${high.toFixed(2)})`;
-  document.getElementById("label-zone-malware").textContent = `Malware \u2265 +${high.toFixed(2)}`;
-  document.getElementById("tick-low").textContent = low === high ? "direct" : `low: ${low.toFixed(3)}`;
-  document.getElementById("tick-high").textContent = low === high ? `cutoff: ${high.toFixed(3)}` : `high: +${high.toFixed(3)}`;
+    ? `Direct (\u0394z = ${fmtSigned(low)})`
+    : `Review [${fmtSigned(low)}, ${fmtSigned(high)})`;
+  document.getElementById("label-zone-malware").textContent = `Malware \u2265 ${fmtSigned(high)}`;
+  document.getElementById("tick-low").textContent = low === high ? "direct" : `low: ${fmtSigned3(low)}`;
+  document.getElementById("tick-high").textContent = low === high ? `cutoff: ${fmtSigned3(high)}` : `high: ${fmtSigned3(high)}`;
 
   document.getElementById("bar-zone-benign").style.width = `${pLow}%`;
   document.getElementById("bar-zone-review").style.width = `${Math.max(0, pHigh - pLow)}%`;
@@ -292,8 +292,9 @@ function updateThresholdGauge(data) {
   const pMal = Number(data.probability_malware);
   logitVal.textContent = `${dz >= 0 ? "+" : ""}${dz.toFixed(2)}`;
   logitProb.textContent = `(p = ${pMal.toFixed(3)})`;
+  const isHybrid = String(data.bundle_version || "").startsWith("v7") && Array.isArray(data.seed_delta_zs) && data.seed_delta_zs.length === 3;
   seedsLine.textContent = Array.isArray(data.seed_delta_zs) && data.seed_delta_zs.length
-    ? `Seeds 43/44/45: [${data.seed_delta_zs.map(v => Number(v).toFixed(2)).join(", ")}]`
+    ? `${isHybrid ? "GNN / RF / GBDT" : "Ensemble"}: [${data.seed_delta_zs.map(v => Number(v).toFixed(2)).join(", ")}]`
     : "";
   marker.style.left = `${pct(dz).toFixed(1)}%`;
 
@@ -421,18 +422,13 @@ function renderHashReputation(data) {
   detailsEl.innerHTML = parts.join("");
 }
 
-function renderAnalysisResult(data, activeSampleId = null) {
+function renderAnalysisResult(data) {
   currentScan = data;
   selectedNodeId = null;
   hoveredNodeId = null;
+  const emptyPrompt = document.getElementById("empty-state-prompt");
+  if (emptyPrompt) emptyPrompt.classList.add("hidden");
   renderHashReputation(data);
-
-  document.querySelectorAll(".preset-btn").forEach(btn => {
-    const active = activeSampleId && btn.dataset.sampleId === activeSampleId;
-    btn.className = active
-      ? "preset-btn px-2.5 py-1.5 rounded-xl text-xs font-mono border bg-obsidian-800 border-cyan-400/60 text-white shadow-sm flex items-center gap-1.5"
-      : "preset-btn px-2.5 py-1.5 rounded-xl text-xs font-mono border bg-obsidian-950 border-obsidian-700 text-slate-400 hover:text-slate-200 transition-all flex items-center gap-1.5";
-  });
 
   const pe = data.pe_info || {};
   const tc = data.toolchain_info || pe.toolchain || {};
@@ -441,6 +437,9 @@ function renderAnalysisResult(data, activeSampleId = null) {
   document.getElementById("active-filename").textContent = data.filename || "sample.exe";
   document.getElementById("active-arch-pill").textContent = pe.architecture || pe.arch_key || "Unknown PE";
   const latPill = document.getElementById("active-latency-pill");
+  if (data.bundle_version) {
+    document.getElementById("header-model-pill").textContent = String(data.bundle_version);
+  }
   latPill.textContent = `${data.elapsed_time_s}s · GNN ${Number(data.model_time_ms || 0).toFixed(1)}ms${data.cache_hit ? " · cached" : ""}`;
   latPill.classList.remove("hidden");
 
@@ -458,7 +457,8 @@ function renderAnalysisResult(data, activeSampleId = null) {
     vText.textContent = "MALWARE";
     badge.className = "px-3.5 py-2 rounded-xl border border-rose-500/50 bg-rose-500/15 text-rose-300 font-bold text-xs tracking-wider uppercase flex items-center gap-2";
     dot.className = "w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.9)]";
-    sub.textContent = `Ensemble raw logit diff exceeded ${pe.arch_key || ""} malware cutoff (+${Number(data.thresholds?.high || 0).toFixed(2)}).`;
+    const hi = Number(data.thresholds?.high || 0);
+    sub.textContent = `Score exceeded ${pe.arch_key || ""} malware cutoff (${hi >= 0 ? "+" : ""}${hi.toFixed(2)}).`;
   } else if (data.verdict === "BENIGN") {
     vText.textContent = "BENIGN";
     badge.className = "px-3.5 py-2 rounded-xl border border-emerald-500/50 bg-emerald-500/15 text-emerald-300 font-bold text-xs tracking-wider uppercase flex items-center gap-2";
@@ -682,7 +682,7 @@ function startScanModal(label) {
 
   activate(1, "Inspecting...");
   stageTimers.push(setTimeout(() => { complete(1); activate(2, "Extracting CFG..."); bar.style.width = "48%"; }, 350));
-  stageTimers.push(setTimeout(() => { complete(2); activate(3, "Scoring v6 / v7..."); bar.style.width = "82%"; }, 1500));
+  stageTimers.push(setTimeout(() => { complete(2); activate(3, "Scoring..."); bar.style.width = "82%"; }, 1500));
 }
 
 function finishScanModal() {
@@ -727,18 +727,18 @@ function renderAnalysisError(label, message) {
   renderEmptyDisasm();
 }
 
-async function analyzeTarget({ sampleId = null, file = null }) {
-  const arm = document.getElementById("arm-select").value || "reduced";
-  const mode = (document.getElementById("triage-mode-select")?.value) || "calibrated";
-  const label = file ? file.name : sampleId;
-  currentTarget = { sampleId, file, arm };
+async function analyzeTarget({ file = null }) {
+  if (!file) return;
+  const arm = "reduced";
+  const mode = "calibrated";
+  const label = file.name;
+  currentTarget = { file, arm };
   startScanModal(label);
 
   const formData = new FormData();
   formData.append("arm", arm);
   formData.append("mode", mode);
-  if (file) formData.append("file", file);
-  else formData.append("sample_id", sampleId);
+  formData.append("file", file);
 
   try {
     const resp = await fetch("/api/analyze", { method: "POST", body: formData });
@@ -747,7 +747,7 @@ async function analyzeTarget({ sampleId = null, file = null }) {
       throw new Error(err.detail || `HTTP ${resp.status}`);
     }
     const data = await resp.json();
-    renderAnalysisResult(data, sampleId);
+    renderAnalysisResult(data);
   } catch (err) {
     renderAnalysisError(label, err.message);
   } finally {
@@ -755,58 +755,17 @@ async function analyzeTarget({ sampleId = null, file = null }) {
   }
 }
 
-async function initSamples() {
+async function initHealthBadge() {
   try {
-    const resp = await fetch("/api/samples");
-    const samples = await resp.json();
-    const byId = new Map(samples.map(s => [s.id, s]));
-
-    const presetsEl = document.getElementById("preset-buttons");
-    const dotColors = {
-      fareit: "bg-rose-500",
-      runas_x64: "bg-emerald-400",
-      tcpview: "bg-amber-400",
-      upx_packed_demo: "bg-slate-400",
-    };
-    const shortLabels = {
-      fareit: "Win32.Fareit",
-      runas_x64: "runas.exe (x64)",
-      tcpview: "tcpview.exe",
-      upx_packed_demo: "upx_packed.exe",
-    };
-    presetsEl.innerHTML = "";
-    QUICK_SAMPLE_IDS.forEach(id => {
-      if (!byId.has(id)) return;
-      const btn = document.createElement("button");
-      btn.dataset.sampleId = id;
-      btn.className = "preset-btn px-2.5 py-1.5 rounded-xl text-xs font-mono border bg-obsidian-950 border-obsidian-700 text-slate-400 hover:text-slate-200 transition-all flex items-center gap-1.5";
-      btn.innerHTML = `<span class="w-2 h-2 rounded-full ${dotColors[id] || "bg-cyan-400"}"></span>${escapeHtml(shortLabels[id] || id)}`;
-      btn.addEventListener("click", () => {
-        document.getElementById("sample-select").value = id;
-        analyzeTarget({ sampleId: id });
-      });
-      presetsEl.appendChild(btn);
-    });
-
-    const sel = document.getElementById("sample-select");
-    samples.forEach(s => {
-      const opt = document.createElement("option");
-      opt.value = s.id;
-      opt.textContent = `${s.name}`;
-      sel.appendChild(opt);
-    });
-    sel.addEventListener("change", () => {
-      if (sel.value) analyzeTarget({ sampleId: sel.value });
-    });
-
-    const defaultId = byId.has("fareit") ? "fareit" : (samples[0] && samples[0].id);
-    if (defaultId) {
-      sel.value = defaultId;
-      analyzeTarget({ sampleId: defaultId });
+    const resp = await fetch("/api/health");
+    if (!resp.ok) return;
+    const h = await resp.json();
+    const pill = document.getElementById("header-model-pill");
+    const hrDate = h.hash_reputation && h.hash_reputation.list_date;
+    if (pill) {
+      pill.textContent = hrDate ? `v7.2-loso-c2 · DB ${hrDate}` : "v7.2-loso-c2";
     }
-  } catch (err) {
-    console.error("Failed to initialize samples:", err);
-  }
+  } catch (_) {}
 }
 
 // =========================================================================
@@ -1010,13 +969,7 @@ window.addEventListener("drop", e => {
 
 window.addEventListener("resize", resizeCanvas);
 window.addEventListener("DOMContentLoaded", () => {
-  const modeSel = document.getElementById("triage-mode-select");
-  if (modeSel) {
-    modeSel.addEventListener("change", () => {
-      if (currentTarget) analyzeTarget(currentTarget);
-    });
-  }
   resizeCanvas();
-  initSamples();
+  initHealthBadge();
   requestAnimationFrame(renderLoop);
 });

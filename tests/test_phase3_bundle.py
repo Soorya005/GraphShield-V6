@@ -232,10 +232,10 @@ def test_security_regressions_cache_oversize_and_explain(tmp_path: Path, monkeyp
     # 2. Oversized PE short-circuits before reading raw bytes and abstains as TOO_LARGE
     big_pe = _make_minimal_pe(tmp_path, machine=0x8664, is_dll=False, name="huge.exe")
     with open(big_pe, "r+b") as fh:
-        fh.truncate(16 * 1024 * 1024)
+        fh.truncate(51 * 1024 * 1024)
     with monkeypatch.context() as m:
         m.setattr(big_pe.__class__, "read_bytes", lambda self: (_ for _ in ()).throw(AssertionError("read_bytes called")))
-        pe_info = StaticPEInspector.inspect_pe(str(big_pe), max_raw_pe_size_mb=15.0)
+        pe_info = StaticPEInspector.inspect_pe(str(big_pe), max_raw_pe_size_mb=50.0)
         assert pe_info["is_pe"] and pe_info["too_large"]
         ab_an = pipe.analyze_binary(str(big_pe))
         assert ab_an.is_abstention and ab_an.abstention_code == "TOO_LARGE"

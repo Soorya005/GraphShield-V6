@@ -91,9 +91,9 @@
     "abstain_on_unsupported_arch": true,
     "abstain_on_empty_cfg": true,
     "abstain_on_degenerate_stub": true,
-    "max_raw_pe_size_mb": 15.0,
+    "max_raw_pe_size_mb": 50.0,
     "warning_extreme_ood_node_count": 20000,
-    "max_nodes_abstain": 150000,
+    "max_nodes_abstain": 500000,
     "warning_extreme_ood_edge_ratio": 5.0,
     "show_unseen_family_notice": true,
     "enable_dotnet_specialist": true,
@@ -115,7 +115,7 @@
     "cache_ttl_days": 7
   },
   "notices": {
-    "unseen_family_notice": "GraphShield v6 Pilot + v7.1 Specialists: Native PE .EXE uses v6 3-seed Fold-0 ensemble; .NET uses v7.1 CIL hybrid; x86 .DLL uses v7.1 Capstone hybrid (x64 DLLs abstain).",
+    "unseen_family_notice": "GraphShield v7.2-loso-c2: Native PE .EXE uses Capstone CFG + PCC with 0.10 GNN + 0.90 trees (BENIGN routed to REVIEW until Step 6 blind gates pass); .NET and x86 .DLL use v7.1 specialists.",
     "x64_confidence_notice": "x64 native verdicts use cross-fitted OOF thresholds with cross-seed spread < 4.0 (0.04%–2.29% FPR band; external x64 coverage gaps remain on newer families).",
     "dotnet_abstention_notice": "Managed .NET CLR assembly (scored via v7.1 CIL specialist when enabled; abstains otherwise).",
     "ood_graph_notice": "Graph scale (N nodes) exceeds standard training distribution. Logits may extrapolate.",

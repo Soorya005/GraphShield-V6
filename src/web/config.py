@@ -87,9 +87,9 @@ class ScreeningConfig:
     abstain_on_unsupported_arch: bool = True
     abstain_on_empty_cfg: bool = True
     abstain_on_degenerate_stub: bool = True
-    max_raw_pe_size_mb: float = 15.0
+    max_raw_pe_size_mb: float = 50.0
     warning_extreme_ood_node_count: int = 20000
-    max_nodes_abstain: int = 150000
+    max_nodes_abstain: int = 500000
     warning_extreme_ood_edge_ratio: float = 5.0
     show_unseen_family_notice: bool = True
 

@@ -419,7 +419,7 @@ def extract_and_featurize(
     is_already_reduced: bool = False,
     timeout_s: int = 60,
     memory_cap_mb: int = 4096,
-    max_nodes_abstain: int = 150000,
+    max_nodes_abstain: int = 500000,
 ) -> Dict[str, Any]:
     """
     Single shared CFG acquisition + PCC reduction + Stage-1/2 featurization entrypoint.
