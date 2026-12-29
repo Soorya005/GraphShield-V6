@@ -329,6 +329,75 @@ def list_demo_samples():
     return [s for s in demo_samples if os.path.exists(s["path"])]
 
 
+def _extract_uploaded_zip(zip_path: str, temp_dir: str, max_bytes: int) -> str:
+    """Safely extract the first member from a MalwareBazaar (pwd 'infected') or plain ZIP inside temp_dir."""
+    import pyzipper
+    import zipfile
+
+    try:
+        zf = pyzipper.AESZipFile(zip_path, "r")
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid ZIP archive: {exc}")
+
+    out_path: Optional[str] = None
+    try:
+        with zf:
+            members = [
+                i for i in zf.infolist()
+                if not i.is_dir() and not i.filename.replace("\\", "/").startswith("__MACOSX/")
+            ]
+            if not members:
+                raise HTTPException(status_code=400, detail="ZIP archive contains no file to scan.")
+            info = members[0]
+            if info.file_size > max_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Extracted file exceeds {max_bytes / (1024 * 1024):.1f} MB limit.",
+                )
+            base_name = os.path.basename(info.filename.replace("\\", "/")) or "sample"
+            safe_stem = Path(sanitize_filename(base_name)).stem or "sample"
+            # Save with .bin suffix so raw extracted malware is never written as .exe on disk.
+            out_path = os.path.join(temp_dir, f"{safe_stem}.bin")
+
+            last_err: Optional[Exception] = None
+            for pwd in (b"infected", None):
+                try:
+                    total = 0
+                    with zf.open(info, "r", pwd=pwd) as src, open(out_path, "wb") as dst:
+                        while True:
+                            chunk = src.read(65536)
+                            if not chunk:
+                                break
+                            total += len(chunk)
+                            if total > max_bytes:
+                                raise HTTPException(
+                                    status_code=413,
+                                    detail=f"Extracted file exceeds {max_bytes / (1024 * 1024):.1f} MB limit.",
+                                )
+                            dst.write(chunk)
+                    last_err = None
+                    break
+                except HTTPException:
+                    raise
+                except (RuntimeError, zipfile.BadZipFile, NotImplementedError, OSError) as exc:
+                    last_err = exc
+                    if out_path and os.path.exists(out_path):
+                        os.unlink(out_path)
+            if last_err is not None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Could not extract ZIP (expected unencrypted archive or password 'infected').",
+                )
+    except HTTPException:
+        if out_path and os.path.exists(out_path):
+            os.unlink(out_path)
+        raise
+
+    if os.path.exists(zip_path):
+        os.unlink(zip_path)
+    return out_path
+
+
 def _resolve_upload_or_sample(
     file: Optional[UploadFile],
     sample_id: Optional[str],
@@ -361,6 +430,8 @@ def _resolve_upload_or_sample(
                             detail=f"Uploaded file exceeds {config.server.max_upload_size_mb} MB limit.",
                         )
                     buffer.write(chunk)
+            if target_path.lower().endswith(".zip"):
+                target_path = _extract_uploaded_zip(target_path, temp_dir, max_bytes)
         except Exception:
             shutil.rmtree(temp_dir, ignore_errors=True)
             raise
