@@ -475,18 +475,21 @@ class HashReputation:
         except Exception:
             had_error = True
 
-        # Layer B: optional online sources
+        # Layer B: optional online sources (only called on a local SQLite miss)
         if self.online_enabled:
-            checked.append("virustotal")
-            vt_status, vt_source, vt_error = self._lookup_virustotal(sha)
-            if vt_source is not None:
-                sources.append(vt_source)
-            if vt_status == "known_malware":
-                return {"status": "known_malware", "sources": sources, "checked": checked}
-            if vt_error:
-                had_error = True
+            has_vt = bool(os.environ.get("VT_API_KEY", "").strip())
+            has_mb = bool(self.malwarebazaar_online_enabled and os.environ.get("ABUSECH_AUTH_KEY", "").strip())
+            if has_vt or not has_mb:
+                checked.append("virustotal")
+                vt_status, vt_source, vt_error = self._lookup_virustotal(sha)
+                if vt_source is not None:
+                    sources.append(vt_source)
+                if vt_status == "known_malware":
+                    return {"status": "known_malware", "sources": sources, "checked": checked}
+                if vt_error:
+                    had_error = True
 
-            if self.malwarebazaar_online_enabled:
+            if self.malwarebazaar_online_enabled and (has_mb or not has_vt):
                 checked.append("malwarebazaar")
                 mb_status, mb_source, mb_error = self._lookup_malwarebazaar(sha)
                 if mb_source is not None:

@@ -188,7 +188,8 @@ def test_config_hash_reputation_defaults():
     hr = cfg.hash_reputation
     assert hr.enabled is True
     assert hr.local_db_path == "data_v3/hash_reputation/known_bad.sqlite"
-    assert hr.online_enabled is False
+    assert hr.online_enabled is True
+    assert hr.malwarebazaar_online_enabled is True
     assert hr.vt_min_detections == 5
     assert hr.cache_ttl_days == 7
 
