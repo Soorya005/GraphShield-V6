@@ -414,7 +414,15 @@ def _resolve_upload_or_sample(
                     status_code=413,
                     detail=f"Uploaded payload exceeds {config.server.max_upload_size_mb} MB limit.",
                 )
-        temp_dir = tempfile.mkdtemp(prefix=prefix)
+        raw_tmp = str(getattr(config.server, "upload_temp_dir", "") or "").strip()
+        if raw_tmp:
+            tmp_root = Path(raw_tmp)
+            if not tmp_root.is_absolute():
+                tmp_root = Path(__file__).resolve().parent.parent.parent / tmp_root
+            tmp_root.mkdir(parents=True, exist_ok=True)
+            temp_dir = tempfile.mkdtemp(prefix=prefix, dir=str(tmp_root))
+        else:
+            temp_dir = tempfile.mkdtemp(prefix=prefix)
         target_path = os.path.join(temp_dir, sanitize_filename(file.filename))
         total = 0
         try:

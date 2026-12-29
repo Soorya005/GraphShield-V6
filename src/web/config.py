@@ -39,6 +39,7 @@ class ServerConfig:
     rate_limit_requests: int = 30
     rate_limit_window_s: int = 60
     log_format: str = "json"
+    upload_temp_dir: str = ""
 
 
 @dataclass
