@@ -1,0 +1,162 @@
+"""Separate non-overriding evidence signals: Authenticode signature and local YARA rules."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+DEFAULT_YARA_RULES = PROJECT_ROOT / "config" / "yara" / "graphshield_basic.yar"
+_MAX_YARA_SCAN_BYTES = 50 * 1024 * 1024
+
+
+def check_authenticode(file_path: str, timeout_s: int = 5) -> Dict[str, Any]:
+    """Verify Windows Authenticode signature without executing the file; never overrides model verdict."""
+    p = Path(file_path)
+    if not p.exists():
+        return {"status": "error", "signer": None, "issuer": None, "thumbprint": None, "detail": "File not found."}
+
+    if sys.platform == "win32":
+        env = os.environ.copy()
+        env["GS_AUTH_TARGET"] = str(p.resolve())
+        ps = (
+            "$s = Get-AuthenticodeSignature -LiteralPath $env:GS_AUTH_TARGET; "
+            "$out = @{ status = [string]$s.Status; "
+            "signer = $(if ($s.SignerCertificate) { [string]$s.SignerCertificate.Subject } else { $null }); "
+            "issuer = $(if ($s.SignerCertificate) { [string]$s.SignerCertificate.Issuer } else { $null }); "
+            "thumbprint = $(if ($s.SignerCertificate) { [string]$s.SignerCertificate.Thumbprint } else { $null }); "
+            "detail = [string]$s.StatusMessage }; "
+            "$out | ConvertTo-Json -Compress"
+        )
+        try:
+            proc = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=max(1, int(timeout_s)),
+                check=False,
+            )
+            if proc.returncode != 0 or not proc.stdout.strip():
+                return {"status": "error", "signer": None, "issuer": None, "thumbprint": None, "detail": (proc.stderr or "").strip()[:240] or "PowerShell check failed."}
+            data = json.loads(proc.stdout.strip())
+            raw_status = str(data.get("status") or "")
+            if raw_status == "Valid":
+                status = "valid"
+            elif raw_status == "NotSigned":
+                status = "absent"
+            else:
+                status = "invalid"
+            return {
+                "status": status,
+                "signer": data.get("signer") or None,
+                "issuer": data.get("issuer") or None,
+                "thumbprint": data.get("thumbprint") or None,
+                "detail": str(data.get("detail") or raw_status),
+            }
+        except subprocess.TimeoutExpired:
+            return {"status": "error", "signer": None, "issuer": None, "thumbprint": None, "detail": f"Timed out after {timeout_s}s."}
+        except Exception as exc:
+            return {"status": "error", "signer": None, "issuer": None, "thumbprint": None, "detail": str(exc)[:240]}
+
+    # Non-Windows fallback: inspect PE Security Directory presence via pefile.
+    try:
+        import pefile
+
+        pe = pefile.PE(str(p), fast_load=True)
+        try:
+            sec = pe.OPTIONAL_HEADER.DATA_DIRECTORY[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_SECURITY"]]
+            has_sig = bool(sec.VirtualAddress and sec.Size)
+        finally:
+            pe.close()
+        return {
+            "status": "invalid" if has_sig else "absent",
+            "signer": None,
+            "issuer": None,
+            "thumbprint": None,
+            "detail": "Signature table present (OS chain verification requires Windows)." if has_sig else "Not signed.",
+        }
+    except Exception as exc:
+        return {"status": "error", "signer": None, "issuer": None, "thumbprint": None, "detail": str(exc)[:240]}
+
+
+# shortcut: pure-Python literal/threshold .yar subset parser (no regex/hex patterns); upgrade to yara-python if complex community rules are added.
+def _parse_simple_yara(rules_text: str) -> List[Dict[str, Any]]:
+    rules: List[Dict[str, Any]] = []
+    for m in re.finditer(r"rule\s+([A-Za-z0-9_]+)\s*\{(.*?)\n\}", rules_text, flags=re.DOTALL):
+        name, body = m.group(1), m.group(2)
+        desc_m = re.search(r'description\s*=\s*"([^"]*)"', body)
+        strings_m = re.search(r"strings\s*:(.*?)(?:condition\s*:)", body, flags=re.DOTALL)
+        cond_m = re.search(r"condition\s*:(.*)", body, flags=re.DOTALL)
+        if not strings_m or not cond_m:
+            continue
+        pats: List[Tuple[bytes, bool]] = []
+        for sm in re.finditer(r'\$\w+\s*=\s*"((?:[^"\\]|\\.)*)"(\s+nocase)?', strings_m.group(1)):
+            lit = bytes(sm.group(1), "utf-8").decode("unicode_escape").encode("latin-1", errors="ignore")
+            pats.append((lit, bool(sm.group(2))))
+        cond = cond_m.group(1).strip().lower()
+        if not pats:
+            continue
+        if cond.startswith("all of them"):
+            min_hits = len(pats)
+        elif cond.startswith("any of them"):
+            min_hits = 1
+        else:
+            nm = re.match(r"(\d+)\s+of\s+them", cond)
+            min_hits = int(nm.group(1)) if nm else len(pats)
+        rules.append({
+            "name": name,
+            "description": desc_m.group(1) if desc_m else name,
+            "patterns": pats,
+            "min_hits": max(1, min_hits),
+        })
+    return rules
+
+
+def scan_yara(file_path: str, rules_path: Optional[Path] = None) -> Dict[str, Any]:
+    """Scan file bytes against the local YARA ruleset; returns match evidence only."""
+    p = Path(file_path)
+    rp = Path(rules_path) if rules_path is not None else DEFAULT_YARA_RULES
+    if not p.exists():
+        return {"status": "error", "engine": "builtin_yar_subset", "matches": [], "rules_loaded": 0, "detail": "File not found."}
+    if not rp.exists():
+        return {"status": "error", "engine": "builtin_yar_subset", "matches": [], "rules_loaded": 0, "detail": f"Rules file missing: {rp.name}"}
+    try:
+        rules = _parse_simple_yara(rp.read_text(encoding="utf-8"))
+        with p.open("rb") as fh:
+            blob = fh.read(_MAX_YARA_SCAN_BYTES)
+        blob_lower = blob.lower()
+        # Also match UTF-16LE embedded API/registry strings cleanly for Windows PEs.
+        matches: List[Dict[str, str]] = []
+        for rule in rules:
+            hits = 0
+            for lit, nocase in rule["patterns"]:
+                if nocase:
+                    found = (lit.lower() in blob_lower) or (lit.lower().decode("latin-1").encode("utf-16le") in blob_lower)
+                else:
+                    found = lit in blob
+                if found:
+                    hits += 1
+            if hits >= rule["min_hits"]:
+                matches.append({"rule": rule["name"], "description": rule["description"]})
+        return {
+            "status": "matched" if matches else "clean",
+            "engine": "builtin_yar_subset",
+            "rules_file": rp.name,
+            "rules_loaded": len(rules),
+            "matches": matches,
+        }
+    except Exception as exc:
+        return {"status": "error", "engine": "builtin_yar_subset", "matches": [], "rules_loaded": 0, "detail": str(exc)[:240]}
+
+
+def collect_evidence(file_path: str) -> Dict[str, Any]:
+    """Collect non-overriding Authenticode and YARA evidence for a scanned PE."""
+    return {
+        "authenticode": check_authenticode(file_path),
+        "yara": scan_yara(file_path),
+    }

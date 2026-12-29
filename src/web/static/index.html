@@ -160,6 +160,7 @@
             <span id="active-latency-pill" class="text-[10px] font-mono px-2 py-0.5 rounded-md bg-obsidian-850 border border-obsidian-700 text-slate-400 hidden"></span>
           </div>
           <p id="verdict-subtitle" class="text-xs text-slate-400 mt-0.5">Upload a .exe or .dll above, or drag and drop it anywhere on this window.</p>
+          <p id="review-leaning-line" class="hidden text-xs font-mono mt-1"></p>
         </div>
       </div>
 
@@ -326,6 +327,28 @@
           <div id="hash-reputation-details" class="text-[11px] text-slate-300 space-y-1.5"></div>
         </div>
 
+        <!-- Separate Evidence Signals panel (Authenticode & YARA — never overrides verdict) -->
+        <div id="evidence-panel" class="p-3 rounded-xl bg-obsidian-850 border border-obsidian-700 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">Evidence Signals</h2>
+            <span class="font-mono text-[10px] text-slate-500">Info only</span>
+          </div>
+          <div class="p-2.5 rounded-lg bg-obsidian-900 border border-obsidian-700/80 space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] uppercase tracking-wider text-slate-400">Authenticode Signature</span>
+              <span id="ev-auth-badge" class="font-mono text-[10px] px-2 py-0.5 rounded-md border bg-obsidian-850 border-obsidian-700 text-slate-400">&mdash;</span>
+            </div>
+            <div id="ev-auth-detail" class="text-[11px] text-slate-300 break-words">&mdash;</div>
+          </div>
+          <div class="p-2.5 rounded-lg bg-obsidian-900 border border-obsidian-700/80 space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] uppercase tracking-wider text-slate-400">YARA Static Rules</span>
+              <span id="ev-yara-badge" class="font-mono text-[10px] px-2 py-0.5 rounded-md border bg-obsidian-850 border-obsidian-700 text-slate-400">&mdash;</span>
+            </div>
+            <div id="ev-yara-detail" class="text-[11px] text-slate-300 space-y-1">&mdash;</div>
+          </div>
+        </div>
+
         <div>
           <div class="flex items-center justify-between mb-2">
             <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">Top Attended Basic Blocks</h2>
@@ -396,6 +419,6 @@
     </aside>
   </main>
 
-  <script src="/static/js/app.js?v=8"></script>
+  <script src="/static/js/app.js?v=9"></script>
 </body>
 </html>

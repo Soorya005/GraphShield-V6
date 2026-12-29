@@ -36,6 +36,7 @@ from src.models.upx_unpacker import is_upx_candidate, safe_upx_unpack
 from .bundle import VersionedBundle, extract_and_featurize, predict_ensemble_with_attention
 from .cfg_viz import build_cfg_explainability
 from .config import WebAppConfig
+from .evidence import collect_evidence
 from .hash_reputation import HashReputation
 from .specialists import DllSpecialist, DotNetSpecialist, NativeCapstoneSpecialist
 
@@ -83,6 +84,9 @@ class AnalysisResult:
     model_verdict: Optional[str] = None
     overall_verdict: Optional[str] = None
     hash_reputation: Dict[str, Any] = field(default_factory=dict)
+    review_leaning: Optional[str] = None
+    review_leaning_confidence: Optional[float] = None
+    evidence: Dict[str, Any] = field(default_factory=dict)
 
 
 SCAN_CACHE_TTL_S = 900.0
@@ -473,7 +477,21 @@ class WebAnalysisPipeline:
             res = self._analyze_binary_locked(
                 file_path, arm=arm, provided_graph=provided_graph, triage_mode=triage_mode
             )
+            res = self._attach_evidence(res, file_path)
             return self._attach_hash_reputation(res)
+
+    @staticmethod
+    def _attach_evidence(res: AnalysisResult, file_path: str) -> AnalysisResult:
+        """Attach Authenticode & YARA evidence fields without altering any verdict."""
+        from dataclasses import replace
+
+        if res.evidence:
+            return res
+        try:
+            ev = collect_evidence(file_path)
+        except Exception:
+            ev = {}
+        return replace(res, evidence=ev)
 
     def _attach_hash_reputation(self, res: AnalysisResult) -> AnalysisResult:
         """Attach the separate hash-reputation add-on without mutating model fields."""
@@ -731,6 +749,17 @@ class WebAnalysisPipeline:
                 f"Native .exe {active_bundle.version} safeguard: BENIGN verdicts route to REVIEW until Step 6 blind gates pass."
             )
             confidence = max(p_malware, p_benign)
+        review_leaning: Optional[str] = None
+        review_leaning_confidence: Optional[float] = None
+        if verdict == "REVIEW":
+            mid = 0.5 * (thr_low + thr_high)
+            p_above_mid = float(1.0 / (1.0 + np.exp(-np.clip(delta_z - mid, -60.0, 60.0))))
+            if delta_z >= mid:
+                review_leaning = "likely_malware"
+                review_leaning_confidence = round(p_above_mid, 4)
+            else:
+                review_leaning = "likely_benign"
+                review_leaning_confidence = round(1.0 - p_above_mid, 4)
         if triage_warnings:
             warnings.extend(triage_warnings)
         if arch_key == "x64" and specialist is None:
@@ -795,6 +824,8 @@ class WebAnalysisPipeline:
             scan_id=scan_id,
             top_attended_blocks=viz["top_attended_blocks"],
             cfg_graph=viz["cfg_graph"],
+            review_leaning=review_leaning,
+            review_leaning_confidence=review_leaning_confidence,
         )
         if provided_graph is None and sha256:
             self._put_result_cache(cache_key, res)

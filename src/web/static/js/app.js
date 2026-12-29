@@ -422,6 +422,50 @@ function renderHashReputation(data) {
   detailsEl.innerHTML = parts.join("");
 }
 
+function renderEvidence(data) {
+  const ev = (data && data.evidence) || {};
+  const auth = ev.authenticode || {};
+  const authBadge = document.getElementById("ev-auth-badge");
+  const authDetail = document.getElementById("ev-auth-detail");
+  if (authBadge && authDetail) {
+    const st = String(auth.status || "unavailable").toLowerCase();
+    const cls = {
+      valid: "bg-emerald-500/15 border-emerald-500/40 text-emerald-300",
+      invalid: "bg-rose-500/15 border-rose-500/40 text-rose-300",
+      absent: "bg-slate-500/15 border-slate-500/40 text-slate-300",
+      error: "bg-amber-500/15 border-amber-500/40 text-amber-300",
+    }[st] || "bg-obsidian-850 border-obsidian-700 text-slate-400";
+    authBadge.textContent = st.toUpperCase();
+    authBadge.className = `font-mono text-[10px] px-2 py-0.5 rounded-md border ${cls}`;
+    const signer = auth.signer ? `<div class="font-mono text-slate-200">${escapeHtml(auth.signer)}</div>` : "";
+    const detail = auth.detail ? `<div class="text-slate-400">${escapeHtml(auth.detail)}</div>` : "";
+    authDetail.innerHTML = `${signer}${detail}` || "&mdash;";
+  }
+
+  const yara = ev.yara || {};
+  const yaraBadge = document.getElementById("ev-yara-badge");
+  const yaraDetail = document.getElementById("ev-yara-detail");
+  if (yaraBadge && yaraDetail) {
+    const matches = Array.isArray(yara.matches) ? yara.matches : [];
+    const st = String(yara.status || "unavailable").toLowerCase();
+    if (st === "matched" && matches.length) {
+      yaraBadge.textContent = `${matches.length} MATCH${matches.length === 1 ? "" : "ES"}`;
+      yaraBadge.className = "font-mono text-[10px] px-2 py-0.5 rounded-md border bg-amber-500/15 border-amber-500/40 text-amber-300";
+      yaraDetail.innerHTML = matches.map(m =>
+        `<div><span class="font-mono text-amber-300">${escapeHtml(m.rule)}</span> &mdash; <span class="text-slate-400">${escapeHtml(m.description)}</span></div>`
+      ).join("") + `<div class="text-[10px] text-slate-500">Static rule evidence only; never overrides model verdict.</div>`;
+    } else if (st === "clean") {
+      yaraBadge.textContent = "CLEAN";
+      yaraBadge.className = "font-mono text-[10px] px-2 py-0.5 rounded-md border bg-slate-500/15 border-slate-500/40 text-slate-300";
+      yaraDetail.innerHTML = `<div class="text-slate-400">No matches across ${escapeHtml(yara.rules_loaded || 0)} rules (${escapeHtml(yara.rules_file || "basic")}).</div>`;
+    } else {
+      yaraBadge.textContent = st.toUpperCase();
+      yaraBadge.className = "font-mono text-[10px] px-2 py-0.5 rounded-md border bg-obsidian-850 border-obsidian-700 text-slate-400";
+      yaraDetail.textContent = yara.detail || "Unavailable";
+    }
+  }
+}
+
 function renderAnalysisResult(data) {
   currentScan = data;
   selectedNodeId = null;
@@ -429,6 +473,7 @@ function renderAnalysisResult(data) {
   const emptyPrompt = document.getElementById("empty-state-prompt");
   if (emptyPrompt) emptyPrompt.classList.add("hidden");
   renderHashReputation(data);
+  renderEvidence(data);
 
   const pe = data.pe_info || {};
   const tc = data.toolchain_info || pe.toolchain || {};
@@ -469,6 +514,19 @@ function renderAnalysisResult(data) {
     badge.className = "px-3.5 py-2 rounded-xl border border-amber-500/50 bg-amber-500/15 text-amber-300 font-bold text-xs tracking-wider uppercase flex items-center gap-2";
     dot.className = "w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]";
     sub.textContent = (data.review_reasons && data.review_reasons[0]) || "Inside calibrated uncertainty / toolchain review zone.";
+  }
+
+  const leanEl = document.getElementById("review-leaning-line");
+  if (leanEl) {
+    if (!data.is_abstention && data.verdict === "REVIEW" && data.review_leaning) {
+      const pct = Math.round(Number(data.review_leaning_confidence || 0) * 100);
+      const isMalLean = data.review_leaning === "likely_malware";
+      leanEl.textContent = `Best guess (not a final verdict): ${isMalLean ? "Likely malware" : "Likely benign"} (${pct}%)`;
+      leanEl.className = `text-xs font-mono mt-1 ${isMalLean ? "text-rose-300" : "text-emerald-300"}`;
+      leanEl.classList.remove("hidden");
+    } else {
+      leanEl.classList.add("hidden");
+    }
   }
 
   updateThresholdGauge(data);
