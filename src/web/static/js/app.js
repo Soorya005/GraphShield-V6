@@ -724,6 +724,37 @@ function renderEvidence(data) {
       auxDetail.textContent = aux.detail || "Unavailable";
     }
   }
+
+  const au = ev.autoit || {};
+  const auCard = document.getElementById("ev-autoit-card");
+  const auBadge = document.getElementById("ev-autoit-badge");
+  const auDetail = document.getElementById("ev-autoit-detail");
+  if (auCard && auBadge && auDetail) {
+    if (!au.status || au.status === "none") {
+      auCard.classList.add("hidden");
+    } else {
+      auCard.classList.remove("hidden");
+      if (au.status === "extracted") {
+        const ind = Array.isArray(au.indicators) ? au.indicators : [];
+        auBadge.textContent = `${au.total_files || (au.files || []).length} FILE(S)`;
+        auBadge.className = "font-mono text-[10px] px-1.5 py-0.5 rounded border " + (
+          ind.length ? "bg-[#f85149]/15 border-[#f85149]/40 text-[#f85149]" : "bg-[#d29922]/15 border-[#d29922]/40 text-[#d29922]"
+        );
+        const fList = (au.files || []).slice(0, 6).map(f =>
+          `<div class="font-mono text-[10px] text-[#e6edf3]">${escapeHtml(f.name)} (${formatBytes(f.size)})${f.is_pe ? " · PE" : ""}</div>`
+        ).join("");
+        const indLine = ind.length
+          ? `<div class="font-mono text-[10px] text-[#e3b341]">Indicators: ${escapeHtml(ind.join(", "))}</div>`
+          : `<div class="text-[10px] text-[#6e7681]">No listed script indicators matched.</div>`;
+        const peLine = au.embedded_pe_count ? `<div class="font-mono text-[10px] text-[#f85149]">Embedded PEs: ${escapeHtml(au.embedded_pe_count)}</div>` : "";
+        auDetail.innerHTML = `${fList}${peLine}${indLine}`;
+      } else {
+        auBadge.textContent = String(au.status).toUpperCase();
+        auBadge.className = "font-mono text-[10px] px-1.5 py-0.5 rounded border bg-surface-850 border-surface-600 text-[#8b949e]";
+        auDetail.textContent = au.detail || "No payload extracted.";
+      }
+    }
+  }
 }
 
 function renderAnalysisResult(data) {

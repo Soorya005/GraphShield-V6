@@ -8,7 +8,7 @@ import numpy as np
 
 from src.web.bundle import extract_and_featurize
 from src.web.config import WebAppConfig
-from src.web.evidence import check_authenticode, scan_yara, score_pe_aux
+from src.web.evidence import check_authenticode, inspect_autoit, scan_yara, score_pe_aux
 from src.web.pipeline import WebAnalysisPipeline
 
 PASS2 = Path(__file__).resolve().parent / "fixtures" / "pass_2.exe"
@@ -122,3 +122,23 @@ def test_pe_aux_evidence_signal():
     assert 0.0 <= float(res["p_malware"]) <= 1.0
     assert res["level"] in ("low", "elevated", "high")
     assert "max_entropy" in res["signals"]
+
+
+def test_inspect_autoit_skips_and_extracts(tmp_path: Path, monkeypatch):
+    # Non-AutoIt PE fast-skips cleanly
+    assert inspect_autoit(str(PASS2))["status"] == "none"
+
+    import autoit_ripper
+
+    fake = tmp_path / "au3_marker.bin"
+    fake.write_bytes(b"MZ" + b"\x00" * 32 + b"AU3!EA06")
+    monkeypatch.setattr(
+        autoit_ripper,
+        "extract",
+        lambda data: [("script.au3", b'DllCall("kernel32.dll", "ptr", "VirtualAlloc")'), ("drop.bin", b"MZ\x90\x00")],
+    )
+    res = inspect_autoit(str(fake))
+    assert res["status"] == "extracted"
+    assert res["total_files"] == 2
+    assert res["embedded_pe_count"] == 1
+    assert "dllcall" in res["indicators"] and "virtualalloc" in res["indicators"]

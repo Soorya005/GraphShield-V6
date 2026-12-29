@@ -204,10 +204,64 @@ def scan_yara(file_path: str, rules_path: Optional[Path] = None) -> Dict[str, An
         return {"status": "error", "engine": "builtin_yar_subset", "matches": [], "rules_loaded": 0, "detail": str(exc)[:240]}
 
 
+_AUTOIT_INDICATORS = (
+    b"dllcall", b"dllstructcreate", b"binarytostring", b"execute(",
+    b"shellexecute", b"run(", b"regwrite", b"filewrite", b"inetread",
+    b"urldownloadtofile", b"powershell", b"virtualalloc", b"writeprocessmemory",
+    b"createremotethread", b"http://", b"https://",
+)
+
+
+def inspect_autoit(file_path: str) -> Dict[str, Any]:
+    """Statically extract AutoIt script/payload metadata in memory (never writes or executes)."""
+    p = Path(file_path)
+    if not p.exists():
+        return {"status": "none", "files": [], "embedded_pe_count": 0, "indicators": []}
+    try:
+        with p.open("rb") as fh:
+            blob = fh.read(_MAX_YARA_SCAN_BYTES)
+        low = blob.lower()
+        if b"au3!" not in low and b"autoit" not in low:
+            return {"status": "none", "files": [], "embedded_pe_count": 0, "indicators": []}
+        import autoit_ripper
+
+        extracted = autoit_ripper.extract(blob)
+        if not extracted:
+            return {
+                "status": "no_payload",
+                "files": [],
+                "embedded_pe_count": 0,
+                "indicators": [],
+                "detail": "AutoIt marker found, but no embedded AU3 script could be extracted (custom/modified header).",
+            }
+        files_meta: List[Dict[str, Any]] = []
+        pe_count = 0
+        hits: set[str] = set()
+        for name, payload in extracted[:16]:
+            is_pe = payload.startswith(b"MZ")
+            if is_pe:
+                pe_count += 1
+            files_meta.append({"name": str(name), "size": len(payload), "is_pe": is_pe})
+            p_low = payload.lower()
+            for ind in _AUTOIT_INDICATORS:
+                if ind in p_low:
+                    hits.add(ind.decode("ascii"))
+        return {
+            "status": "extracted",
+            "files": files_meta,
+            "total_files": len(extracted),
+            "embedded_pe_count": pe_count,
+            "indicators": sorted(hits),
+        }
+    except Exception as exc:
+        return {"status": "error", "files": [], "embedded_pe_count": 0, "indicators": [], "detail": str(exc)[:240]}
+
+
 def collect_evidence(file_path: str) -> Dict[str, Any]:
-    """Collect non-overriding Authenticode, YARA, and auxiliary PE-header evidence for a scanned PE."""
+    """Collect non-overriding Authenticode, YARA, AuxPE, and AutoIt evidence for a scanned PE."""
     return {
         "authenticode": check_authenticode(file_path),
         "yara": scan_yara(file_path),
         "pe_aux": score_pe_aux(file_path),
+        "autoit": inspect_autoit(file_path),
     }
