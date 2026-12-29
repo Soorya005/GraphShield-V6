@@ -1,4 +1,4 @@
-// GraphShield PE Malware Analyzer — Clean FastAPI Client
+// GraphShield PE Control-Flow Analyzer — FastAPI Client & CFG Canvas Renderer
 
 let currentScan = null;
 let currentTarget = null;
@@ -15,10 +15,10 @@ let nodeById = new Map();
 const camera = {
   x: 0,
   y: 0,
-  zoom: 1.05,
+  zoom: 1.0,
   targetX: 0,
   targetY: 0,
-  targetZoom: 1.05,
+  targetZoom: 1.0,
 };
 let isDragging = false;
 let dragStart = { x: 0, y: 0 };
@@ -27,6 +27,35 @@ let dragMoved = false;
 const canvas = document.getElementById("cfg-canvas");
 const ctx = canvas.getContext("2d");
 const canvasContainer = document.getElementById("canvas-container");
+
+const PALETTE = {
+  bg: "#0a0d12",
+  gridMinor: "rgba(38, 47, 62, 0.35)",
+  gridMajor: "rgba(51, 63, 82, 0.50)",
+  edgeBase: "rgba(100, 116, 139, 0.32)",
+  edgeFull: "rgba(71, 85, 105, 0.16)",
+  edgeOut: "rgba(88, 166, 255, 0.90)",
+  edgeIn: "rgba(210, 153, 34, 0.85)",
+  accent: "#58a6ff",
+  benign: "#3fb950",
+  review: "#d29922",
+  malware: "#f85149",
+  blockFill: "#171d27",
+  blockStroke: "#3b475a",
+  apiFill: "#112236",
+  apiStroke: "#58a6ff",
+  labelBg: "rgba(11, 14, 19, 0.90)",
+  labelBorder: "#262f3e",
+  textPrimary: "#e6edf3",
+  textMuted: "#8b949e",
+};
+
+function verdictColor(verdict) {
+  if (verdict === "BENIGN") return PALETTE.benign;
+  if (verdict === "MALWARE") return PALETTE.malware;
+  if (verdict === "REVIEW") return PALETTE.review;
+  return PALETTE.textMuted;
+}
 
 function escapeHtml(str) {
   if (str === null || str === undefined) return "";
@@ -47,7 +76,7 @@ function formatBytes(bytes) {
 }
 
 // =========================================================================
-// 1. CANVAS RENDERER (Pan, Wheel Zoom, Hotspot Halo, Search & Click)
+// 1. CANVAS RENDERER (Engineer-grade CFG: block glyphs, arrows, zoom-to-cursor)
 // =========================================================================
 function resizeCanvas() {
   const rect = canvasContainer.getBoundingClientRect();
@@ -65,16 +94,101 @@ function worldToScreen(wx, wy) {
   };
 }
 
+function drawRoundRect(x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.lineTo(x + w - rr, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+  ctx.lineTo(x + w, y + h - rr);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+  ctx.lineTo(x + rr, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+  ctx.lineTo(x, y + rr);
+  ctx.quadraticCurveTo(x, y, x + rr, y);
+  ctx.closePath();
+}
+
 function drawGrid(w, h) {
-  const step = 36 * camera.zoom;
+  const step = 40 * camera.zoom;
   if (step < 14) return;
-  const offsetX = ((w / 2 - camera.x * camera.zoom) % step + step) % step;
-  const offsetY = ((h / 2 - camera.y * camera.zoom) % step + step) % step;
-  ctx.fillStyle = "rgba(30, 41, 59, 0.55)";
-  for (let x = offsetX; x < w; x += step) {
-    for (let y = offsetY; y < h; y += step) {
-      ctx.fillRect(x, y, 1.2, 1.2);
+  const ox = ((w / 2 - camera.x * camera.zoom) % step + step) % step;
+  const oy = ((h / 2 - camera.y * camera.zoom) % step + step) % step;
+
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = PALETTE.gridMinor;
+  ctx.beginPath();
+  for (let x = ox; x < w; x += step) {
+    const px = Math.floor(x) + 0.5;
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, h);
+  }
+  for (let y = oy; y < h; y += step) {
+    const py = Math.floor(y) + 0.5;
+    ctx.moveTo(0, py);
+    ctx.lineTo(w, py);
+  }
+  ctx.stroke();
+
+  const major = step * 4;
+  if (major >= 48) {
+    const mx = ((w / 2 - camera.x * camera.zoom) % major + major) % major;
+    const my = ((h / 2 - camera.y * camera.zoom) % major + major) % major;
+    ctx.strokeStyle = PALETTE.gridMajor;
+    ctx.beginPath();
+    for (let x = mx; x < w; x += major) {
+      const px = Math.floor(x) + 0.5;
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px, h);
     }
+    for (let y = my; y < h; y += major) {
+      const py = Math.floor(y) + 0.5;
+      ctx.moveTo(0, py);
+      ctx.lineTo(w, py);
+    }
+    ctx.stroke();
+  }
+}
+
+function drawEdgeArrow(sx, sy, tx, ty, targetRadius, headLen, color, lineWidth, curve) {
+  const dx = tx - sx;
+  const dy = ty - sy;
+  const dist = Math.hypot(dx, dy);
+  if (dist < targetRadius + 4) return;
+
+  const mx = (sx + tx) / 2;
+  const my = (sy + ty) / 2;
+  const nx = -dy / dist;
+  const ny = dx / dist;
+  const cx = mx + nx * curve;
+  const cy = my + ny * curve;
+
+  // Tangent near target end
+  const ex0 = tx - cx;
+  const ey0 = ty - cy;
+  const ed = Math.hypot(ex0, ey0) || 1;
+  const ux = ex0 / ed;
+  const uy = ey0 / ed;
+  const endX = tx - ux * targetRadius;
+  const endY = ty - uy * targetRadius;
+
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lineWidth;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  if (Math.abs(curve) > 0.5) ctx.quadraticCurveTo(cx, cy, endX, endY);
+  else ctx.lineTo(endX, endY);
+  ctx.stroke();
+
+  if (headLen >= 4) {
+    const angle = Math.atan2(uy, ux);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(endX, endY);
+    ctx.lineTo(endX - headLen * Math.cos(angle - 0.42), endY - headLen * Math.sin(angle - 0.42));
+    ctx.lineTo(endX - headLen * Math.cos(angle + 0.42), endY - headLen * Math.sin(angle + 0.42));
+    ctx.closePath();
+    ctx.fill();
   }
 }
 
@@ -84,115 +198,186 @@ function matchesSearch(n) {
   return n.addr.toLowerCase().includes(q) || (n.api && n.api.toLowerCase().includes(q));
 }
 
+function nodeGlyphDims(n, isHotspotMode, isFullLarge, focus) {
+  if (isHotspotMode) {
+    const w = 18 + n.att * 24 + (n.api ? 10 : 0) + (focus ? 4 : 0);
+    const h = 11 + n.att * 7 + (focus ? 2 : 0);
+    return { w, h, r: 3 };
+  }
+  const s = (isFullLarge ? 4.2 : 6.4) + n.att * (isFullLarge ? 5.0 : 8.5) + (focus ? 3 : 0);
+  return { w: s * 1.45, h: s * 0.95, r: 2 };
+}
+
 function renderLoop() {
-  camera.x += (camera.targetX - camera.x) * 0.18;
-  camera.y += (camera.targetY - camera.y) * 0.18;
-  camera.zoom += (camera.targetZoom - camera.zoom) * 0.18;
+  camera.x += (camera.targetX - camera.x) * 0.22;
+  camera.y += (camera.targetY - camera.y) * 0.22;
+  camera.zoom += (camera.targetZoom - camera.zoom) * 0.22;
 
   const rect = canvasContainer.getBoundingClientRect();
   const w = rect.width;
   const h = rect.height;
 
-  ctx.fillStyle = "#070a10";
+  ctx.fillStyle = PALETTE.bg;
   ctx.fillRect(0, 0, w, h);
   drawGrid(w, h);
 
   if (currentScan && !currentScan.is_abstention && activeNodes.length > 0) {
-    const isFullLarge = viewMode === "full" && activeNodes.length > 1500;
+    const isHotspotMode = viewMode === "hotspots";
+    const isFullLarge = !isHotspotMode && activeNodes.length > 1500;
     const verdict = currentScan.verdict || "REVIEW";
+    const vCol = verdictColor(verdict);
+    const focusId = hoveredNodeId !== null ? hoveredNodeId : selectedNodeId;
 
-    // Baseline edges
-    ctx.lineWidth = isFullLarge ? 0.65 : Math.max(0.7, 0.9 * Math.min(camera.zoom, 1.4));
-    ctx.strokeStyle = viewMode === "hotspots" ? "rgba(71, 85, 105, 0.38)" : "rgba(51, 65, 85, 0.18)";
-    ctx.beginPath();
-    for (let i = 0; i < activeEdges.length; i++) {
-      const e = activeEdges[i];
-      const s = nodeById.get(e[0]);
-      const t = nodeById.get(e[1]);
-      if (!s || !t) continue;
-      const ps = worldToScreen(s.x, s.y);
-      const pt = worldToScreen(t.x, t.y);
-      if ((ps.x < -50 && pt.x < -50) || (ps.x > w + 50 && pt.x > w + 50)) continue;
-      ctx.moveTo(ps.x, ps.y);
-      ctx.lineTo(pt.x, pt.y);
-    }
-    ctx.stroke();
-
-    // Highlight incident edges of selectedNodeId
-    if (selectedNodeId !== null && nodeById.has(selectedNodeId)) {
-      ctx.lineWidth = 1.8;
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.85)";
-      ctx.beginPath();
+    // 1. Baseline edges
+    if (isHotspotMode) {
       for (let i = 0; i < activeEdges.length; i++) {
         const e = activeEdges[i];
-        if (e[0] !== selectedNodeId && e[1] !== selectedNodeId) continue;
+        if (focusId !== null && (e[0] === focusId || e[1] === focusId)) continue;
         const s = nodeById.get(e[0]);
         const t = nodeById.get(e[1]);
         if (!s || !t) continue;
         const ps = worldToScreen(s.x, s.y);
         const pt = worldToScreen(t.x, t.y);
+        if ((ps.x < -80 && pt.x < -80) || (ps.x > w + 80 && pt.x > w + 80)) continue;
+        const td = nodeGlyphDims(t, true, false, false);
+        const dist = Math.hypot(pt.x - ps.x, pt.y - ps.y);
+        const curve = Math.min(22, dist * 0.09) * (e[0] < e[1] ? 1 : -1);
+        drawEdgeArrow(ps.x, ps.y, pt.x, pt.y, Math.max(td.w, td.h) * 0.55, 5.5, PALETTE.edgeBase, 1.0, curve);
+      }
+    } else {
+      ctx.lineWidth = isFullLarge ? 0.6 : 0.85;
+      ctx.strokeStyle = PALETTE.edgeFull;
+      ctx.beginPath();
+      for (let i = 0; i < activeEdges.length; i++) {
+        const e = activeEdges[i];
+        const s = nodeById.get(e[0]);
+        const t = nodeById.get(e[1]);
+        if (!s || !t) continue;
+        const ps = worldToScreen(s.x, s.y);
+        const pt = worldToScreen(t.x, t.y);
+        if ((ps.x < -60 && pt.x < -60) || (ps.x > w + 60 && pt.x > w + 60)) continue;
         ctx.moveTo(ps.x, ps.y);
         ctx.lineTo(pt.x, pt.y);
       }
       ctx.stroke();
     }
 
-    // Nodes
+    // 2. Highlighted incident edges (outgoing blue, incoming amber)
+    if (focusId !== null && nodeById.has(focusId)) {
+      for (let i = 0; i < activeEdges.length; i++) {
+        const e = activeEdges[i];
+        if (e[0] !== focusId && e[1] !== focusId) continue;
+        const s = nodeById.get(e[0]);
+        const t = nodeById.get(e[1]);
+        if (!s || !t) continue;
+        const ps = worldToScreen(s.x, s.y);
+        const pt = worldToScreen(t.x, t.y);
+        const isOut = e[0] === focusId;
+        const td = nodeGlyphDims(t, isHotspotMode, isFullLarge, t.id === focusId);
+        const dist = Math.hypot(pt.x - ps.x, pt.y - ps.y);
+        const curve = isHotspotMode ? Math.min(22, dist * 0.09) * (e[0] < e[1] ? 1 : -1) : 0;
+        drawEdgeArrow(
+          ps.x, ps.y, pt.x, pt.y,
+          Math.max(td.w, td.h) * 0.56,
+          7,
+          isOut ? PALETTE.edgeOut : PALETTE.edgeIn,
+          1.6,
+          curve
+        );
+      }
+    }
+
+    // 3. Nodes (crisp basic-block rectangles, distinct API styling, zero blurry glow)
     const hasSearch = searchQuery.length > 0;
+    const placedLabels = [];
     for (let i = 0; i < activeNodes.length; i++) {
       const n = activeNodes[i];
       const p = worldToScreen(n.x, n.y);
-      if (p.x < -30 || p.x > w + 30 || p.y < -30 || p.y > h + 30) continue;
+      if (p.x < -60 || p.x > w + 60 || p.y < -60 || p.y > h + 60) continue;
 
       const isSelected = n.id === selectedNodeId;
       const isHovered = n.id === hoveredNodeId;
       const isMatch = hasSearch && matchesSearch(n);
       const isHighAtt = n.att >= 0.70;
       const isMedAtt = n.att >= 0.35 && n.att < 0.70;
+      const isApi = Boolean(n.hooked || n.api);
 
-      let radius = (isFullLarge ? 2.1 : 3.2) + n.att * (isFullLarge ? 3.8 : 5.2);
-      radius *= Math.min(1.45, Math.max(0.75, Math.sqrt(camera.zoom)));
-      if (viewMode === "hotspots") radius *= 1.25;
-      if (isSelected || isHovered) radius += 2.4;
+      const dims = nodeGlyphDims(n, isHotspotMode, isFullLarge, isSelected || isHovered);
+      const gw = dims.w * (isHotspotMode ? Math.min(1.35, Math.max(0.8, Math.sqrt(camera.zoom))) : 1);
+      const gh = dims.h * (isHotspotMode ? Math.min(1.35, Math.max(0.8, Math.sqrt(camera.zoom))) : 1);
+      const gx = p.x - gw / 2;
+      const gy = p.y - gh / 2;
 
-      if (isHighAtt || isMatch || isSelected) {
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, radius * 2.1, 0, Math.PI * 2);
-        if (isMatch) ctx.fillStyle = "rgba(34, 211, 238, 0.24)";
-        else if (verdict === "BENIGN") ctx.fillStyle = "rgba(52, 211, 153, 0.22)";
-        else if (verdict === "REVIEW") ctx.fillStyle = "rgba(251, 191, 36, 0.22)";
-        else ctx.fillStyle = "rgba(244, 63, 94, 0.24)";
-        ctx.fill();
+      const dimmed = hasSearch && !isMatch && !isSelected;
+      ctx.globalAlpha = dimmed ? 0.28 : 1.0;
+
+      // Subtle outer selection ring
+      if (isSelected || isHovered || isMatch) {
+        drawRoundRect(gx - 3, gy - 3, gw + 6, gh + 6, dims.r + 2);
+        ctx.strokeStyle = isSelected ? "#ffffff" : isMatch ? PALETTE.accent : "rgba(255,255,255,0.55)";
+        ctx.lineWidth = isSelected ? 1.5 : 1;
+        ctx.stroke();
       }
 
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+      drawRoundRect(gx, gy, gw, gh, dims.r);
       if (isHighAtt) {
-        ctx.fillStyle = verdict === "BENIGN" ? "#34d399" : verdict === "REVIEW" ? "#fbbf24" : "#f43f5e";
+        ctx.fillStyle = verdict === "BENIGN" ? "#122619" : verdict === "REVIEW" ? "#262011" : "#2b1416";
+        ctx.strokeStyle = vCol;
+        ctx.lineWidth = 1.6;
+      } else if (isApi) {
+        ctx.fillStyle = PALETTE.apiFill;
+        ctx.strokeStyle = PALETTE.apiStroke;
+        ctx.lineWidth = 1.2;
       } else if (isMedAtt) {
-        ctx.fillStyle = "#f59e0b";
-      } else if (n.api) {
-        ctx.fillStyle = "#22d3ee";
+        ctx.fillStyle = "#221e14";
+        ctx.strokeStyle = PALETTE.review;
+        ctx.lineWidth = 1.1;
       } else {
-        ctx.fillStyle = hasSearch && !isMatch ? "rgba(71, 85, 105, 0.32)" : "#475569";
+        ctx.fillStyle = PALETTE.blockFill;
+        ctx.strokeStyle = PALETTE.blockStroke;
+        ctx.lineWidth = 0.9;
       }
       ctx.fill();
+      ctx.stroke();
 
-      if (n.hooked || n.api) {
-        ctx.lineWidth = 1.4;
-        ctx.strokeStyle = "#67e8f9";
-        ctx.stroke();
+      // Left accent stripe on high-attention blocks
+      if (isHighAtt && gw >= 14) {
+        ctx.fillStyle = vCol;
+        ctx.fillRect(gx + 1, gy + 1.5, 2.5, gh - 3);
       }
-      if (isSelected || isHovered || isMatch) {
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = isMatch && !isSelected ? "#22d3ee" : "#ffffff";
-        ctx.stroke();
-      }
-      if ((viewMode === "hotspots" || camera.zoom > 1.8) && (n.att >= 0.65 || isSelected || isHovered || isMatch)) {
-        const label = n.api ? `${n.api} (${n.addr})` : n.addr;
+
+      ctx.globalAlpha = 1.0;
+
+      // Crisp collision-checked label pills
+      const wantLabel = (isSelected || isHovered || isMatch)
+        || (isHotspotMode && (n.att >= 0.45 || isApi || camera.zoom > 1.25))
+        || (!isHotspotMode && camera.zoom > 1.9 && (n.att >= 0.65 || isApi));
+
+      if (wantLabel) {
+        const text = n.api ? `${n.api}` : n.addr;
         ctx.font = '500 10px "JetBrains Mono", monospace';
-        ctx.fillStyle = isSelected ? "#ffffff" : "#cbd5e1";
-        ctx.fillText(label, p.x + radius + 5, p.y + 3);
+        const tw = ctx.measureText(text).width;
+        const lw = tw + 10;
+        const lh = 16;
+        const lx = p.x + gw / 2 + 6;
+        const ly = p.y - lh / 2;
+
+        const force = isSelected || isHovered || isMatch;
+        const overlaps = !force && placedLabels.some(r =>
+          lx < r.x + r.w + 4 && lx + lw > r.x - 4 && ly < r.y + r.h + 2 && ly + lh > r.y - 2
+        );
+        if (!overlaps) {
+          placedLabels.push({ x: lx, y: ly, w: lw, h: lh });
+          drawRoundRect(lx, ly, lw, lh, 3);
+          ctx.fillStyle = PALETTE.labelBg;
+          ctx.fill();
+          ctx.strokeStyle = isSelected ? PALETTE.accent : PALETTE.labelBorder;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          ctx.fillStyle = isSelected || isHovered ? "#ffffff" : isApi ? "#79c0ff" : PALETTE.textPrimary;
+          ctx.fillText(text, lx + 5, ly + 11.2);
+        }
       }
     }
   }
@@ -201,15 +386,43 @@ function renderLoop() {
 }
 
 // =========================================================================
-// 2. DATA LOADING & LIVE /api/analyze + /api/block
+// 2. LAYOUT, DATA LOADING & LIVE /api/analyze + /api/block
 // =========================================================================
+function spreadOverlaps(nodes, minDist) {
+  // Fast deterministic collision-relaxation pass so hotspot blocks don't pile up.
+  for (let iter = 0; iter < 18; iter++) {
+    let moved = false;
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i];
+        const b = nodes[j];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let d = Math.hypot(dx, dy);
+        if (d < minDist) {
+          if (d < 0.01) { dx = 1; dy = (i + j) % 2 ? 0.5 : -0.5; d = Math.hypot(dx, dy); }
+          const push = (minDist - d) * 0.5;
+          const ux = dx / d;
+          const uy = dy / d;
+          a.x -= ux * push;
+          a.y -= uy * push;
+          b.x += ux * push;
+          b.y += uy * push;
+          moved = true;
+        }
+      }
+    }
+    if (!moved) break;
+  }
+}
+
 function buildSliceNodes(slice) {
   const g = (currentScan && currentScan.cfg_graph) || {};
   const addrs = g.addrs || {};
   const apis = g.api_names || {};
   const rect = canvasContainer.getBoundingClientRect();
-  const worldW = Math.max(540, rect.width * 0.86);
-  const worldH = Math.max(400, rect.height * 0.84);
+  const worldW = Math.max(580, rect.width * 0.80);
+  const worldH = Math.max(420, rect.height * 0.80);
 
   const rawNodes = (slice && slice.nodes) || [];
   activeNodes = rawNodes.map(row => ({
@@ -221,6 +434,13 @@ function buildSliceNodes(slice) {
     addr: addrs[String(row[0])] || `0x${row[0].toString(16)}`,
     api: apis[String(row[0])] || null,
   }));
+  if (viewMode === "hotspots" && activeNodes.length > 1 && activeNodes.length <= 160) {
+    spreadOverlaps(activeNodes, 56);
+    // Re-center around origin after relaxation
+    const cx = activeNodes.reduce((acc, n) => acc + n.x, 0) / activeNodes.length;
+    const cy = activeNodes.reduce((acc, n) => acc + n.y, 0) / activeNodes.length;
+    activeNodes.forEach(n => { n.x -= cx; n.y -= cy; });
+  }
   activeEdges = (slice && slice.edges) || [];
   nodeById = new Map();
   activeNodes.forEach(n => nodeById.set(n.id, n));
@@ -230,10 +450,10 @@ function setViewMode(mode) {
   viewMode = mode;
   const fullBtn = document.getElementById("btn-view-full");
   const hotBtn = document.getElementById("btn-view-hotspots");
-  const activeCls = "px-3 py-1.5 rounded-lg text-xs font-medium transition-all bg-cyan-500/20 text-cyan-300 border border-cyan-500/40";
-  const idleCls = "px-3 py-1.5 rounded-lg text-xs font-medium transition-all text-slate-400 hover:text-slate-200 border border-transparent";
+  const activeCls = "px-2.5 py-1 text-[11px] font-medium transition-colors bg-surface-800 text-white";
+  const idleCls = "px-2.5 py-1 text-[11px] font-medium transition-colors text-[#8b949e] hover:text-white";
+  hotBtn.className = `${mode === "hotspots" ? activeCls : idleCls} border-r border-surface-700`;
   fullBtn.className = mode === "full" ? activeCls : idleCls;
-  hotBtn.className = mode === "hotspots" ? activeCls : idleCls;
 
   const g = (currentScan && currentScan.cfg_graph) || {};
   buildSliceNodes(mode === "full" ? g.full : g.hotspot);
@@ -241,9 +461,25 @@ function setViewMode(mode) {
 }
 
 function resetCamera() {
-  camera.targetX = 0;
-  camera.targetY = 0;
-  camera.targetZoom = viewMode === "hotspots" ? 1.08 : 0.96;
+  if (!activeNodes.length) {
+    camera.targetX = 0;
+    camera.targetY = 0;
+    camera.targetZoom = 1.0;
+    return;
+  }
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  activeNodes.forEach(n => {
+    if (n.x < minX) minX = n.x;
+    if (n.x > maxX) maxX = n.x;
+    if (n.y < minY) minY = n.y;
+    if (n.y > maxY) maxY = n.y;
+  });
+  const rect = canvasContainer.getBoundingClientRect();
+  const bw = Math.max(120, maxX - minX + 180);
+  const bh = Math.max(120, maxY - minY + 120);
+  camera.targetX = (minX + maxX) / 2;
+  camera.targetY = (minY + maxY) / 2;
+  camera.targetZoom = Math.max(0.45, Math.min(1.6, Math.min(rect.width / bw, rect.height / bh) * 0.92));
 }
 
 function updateThresholdGauge(data) {
@@ -280,33 +516,33 @@ function updateThresholdGauge(data) {
 
   if (data.is_abstention || data.delta_z === null || data.delta_z === undefined) {
     logitVal.textContent = "N/A";
-    logitVal.className = "font-mono text-lg font-bold text-slate-400";
+    logitVal.className = "font-mono text-base font-semibold text-[#8b949e]";
     logitProb.textContent = "(Abstained)";
     seedsLine.textContent = "";
     marker.style.left = "50%";
-    markerDot.className = "w-4 h-4 rounded-full bg-slate-400 border-2 border-white";
+    markerDot.className = "w-1 h-4 rounded-sm bg-[#6e7681] border border-[#0b0e13]";
     return;
   }
 
   const dz = Number(data.delta_z);
   const pMal = Number(data.probability_malware);
   logitVal.textContent = `${dz >= 0 ? "+" : ""}${dz.toFixed(2)}`;
-  logitProb.textContent = `(p = ${pMal.toFixed(3)})`;
+  logitProb.textContent = `(p=${pMal.toFixed(3)})`;
   const isHybrid = String(data.bundle_version || "").startsWith("v7") && Array.isArray(data.seed_delta_zs) && data.seed_delta_zs.length === 3;
   seedsLine.textContent = Array.isArray(data.seed_delta_zs) && data.seed_delta_zs.length
-    ? `${isHybrid ? "GNN / RF / GBDT" : "Ensemble"}: [${data.seed_delta_zs.map(v => Number(v).toFixed(2)).join(", ")}]`
+    ? `${isHybrid ? "GNN/RF/GBDT" : "Seeds"} [${data.seed_delta_zs.map(v => Number(v).toFixed(2)).join(", ")}]`
     : "";
   marker.style.left = `${pct(dz).toFixed(1)}%`;
 
   if (data.verdict === "MALWARE") {
-    logitVal.className = "font-mono text-lg font-bold text-rose-400";
-    markerDot.className = "w-4 h-4 rounded-full bg-rose-500 border-2 border-white shadow-[0_0_12px_rgba(244,63,94,0.95)]";
+    logitVal.className = "font-mono text-base font-semibold text-[#f85149]";
+    markerDot.className = "w-1.5 h-4 rounded-sm bg-[#f85149] border border-white";
   } else if (data.verdict === "BENIGN") {
-    logitVal.className = "font-mono text-lg font-bold text-emerald-400";
-    markerDot.className = "w-4 h-4 rounded-full bg-emerald-400 border-2 border-white shadow-[0_0_12px_rgba(52,211,153,0.95)]";
+    logitVal.className = "font-mono text-base font-semibold text-[#3fb950]";
+    markerDot.className = "w-1.5 h-4 rounded-sm bg-[#3fb950] border border-white";
   } else {
-    logitVal.className = "font-mono text-lg font-bold text-amber-400";
-    markerDot.className = "w-4 h-4 rounded-full bg-amber-400 border-2 border-white shadow-[0_0_12px_rgba(251,191,36,0.95)]";
+    logitVal.className = "font-mono text-base font-semibold text-[#d29922]";
+    markerDot.className = "w-1.5 h-4 rounded-sm bg-[#d29922] border border-white";
   }
 }
 
@@ -325,19 +561,19 @@ function renderHashReputation(data) {
   const detailsEl = document.getElementById("hash-reputation-details");
 
   modelEl.textContent = modelVerdict || "N/A";
-  modelEl.className = "font-mono text-xs font-bold mt-1 " + (
-    modelVerdict === "MALWARE" ? "text-rose-300"
-      : modelVerdict === "BENIGN" ? "text-emerald-300"
-      : modelVerdict === "REVIEW" ? "text-amber-300"
-      : "text-slate-200"
+  modelEl.className = "font-mono text-xs font-semibold mt-0.5 " + (
+    modelVerdict === "MALWARE" ? "text-[#f85149]"
+      : modelVerdict === "BENIGN" ? "text-[#3fb950]"
+      : modelVerdict === "REVIEW" ? "text-[#d29922]"
+      : "text-[#e6edf3]"
   );
 
   const badgeClasses = {
-    known_malware: "bg-rose-500/15 border-rose-500/40 text-rose-300",
-    no_match: "bg-slate-500/15 border-slate-500/40 text-slate-300",
-    error: "bg-amber-500/15 border-amber-500/40 text-amber-300",
-    disabled: "bg-obsidian-900 border-obsidian-700 text-slate-400",
-    unavailable: "bg-obsidian-900 border-obsidian-700 text-slate-400",
+    known_malware: "bg-[#f85149]/15 border-[#f85149]/40 text-[#f85149]",
+    no_match: "bg-surface-900 border-surface-600 text-[#8b949e]",
+    error: "bg-[#d29922]/15 border-[#d29922]/40 text-[#d29922]",
+    disabled: "bg-surface-900 border-surface-700 text-[#6e7681]",
+    unavailable: "bg-surface-900 border-surface-700 text-[#6e7681]",
   };
   const statusLabels = {
     known_malware: "KNOWN MALWARE",
@@ -347,77 +583,76 @@ function renderHashReputation(data) {
     unavailable: "UNAVAILABLE",
   };
   statusEl.textContent = statusLabels[status] || status.toUpperCase();
-  statusEl.className = "font-mono text-[10px] px-2 py-0.5 rounded-md border " + (badgeClasses[status] || badgeClasses.unavailable);
+  statusEl.className = "font-mono text-[10px] px-1.5 py-0.5 rounded border " + (badgeClasses[status] || badgeClasses.unavailable);
 
   if (status === "known_malware") {
     hashEl.textContent = "MATCH";
-    hashEl.className = "font-mono text-xs font-bold mt-1 text-rose-300";
+    hashEl.className = "font-mono text-xs font-semibold mt-0.5 text-[#f85149]";
     overallEl.textContent = "Overall: MALWARE (hash match)";
-    overallEl.className = "font-mono text-xs font-semibold text-rose-300";
+    overallEl.className = "font-mono text-xs font-semibold text-[#f85149]";
   } else if (status === "no_match") {
     hashEl.textContent = "No match";
-    hashEl.className = "font-mono text-xs font-bold mt-1 text-slate-300";
+    hashEl.className = "font-mono text-xs font-semibold mt-0.5 text-[#e6edf3]";
     overallEl.textContent = `Overall: ${overallVerdict}`;
-    overallEl.className = "font-mono text-xs font-semibold text-slate-300";
+    overallEl.className = "font-mono text-xs font-semibold text-[#e6edf3]";
   } else if (status === "error") {
     hashEl.textContent = "Lookup error";
-    hashEl.className = "font-mono text-xs font-bold mt-1 text-amber-300";
+    hashEl.className = "font-mono text-xs font-semibold mt-0.5 text-[#d29922]";
     overallEl.textContent = `Overall: ${overallVerdict}`;
-    overallEl.className = "font-mono text-xs font-semibold text-slate-300";
+    overallEl.className = "font-mono text-xs font-semibold text-[#8b949e]";
   } else if (status === "disabled") {
     hashEl.textContent = "Disabled";
-    hashEl.className = "font-mono text-xs font-bold mt-1 text-slate-400";
+    hashEl.className = "font-mono text-xs font-semibold mt-0.5 text-[#6e7681]";
     overallEl.textContent = `Overall: ${overallVerdict}`;
-    overallEl.className = "font-mono text-xs font-semibold text-slate-400";
+    overallEl.className = "font-mono text-xs font-semibold text-[#6e7681]";
   } else {
     hashEl.textContent = "Unavailable";
-    hashEl.className = "font-mono text-xs font-bold mt-1 text-slate-400";
+    hashEl.className = "font-mono text-xs font-semibold mt-0.5 text-[#6e7681]";
     overallEl.textContent = `Overall: ${overallVerdict}`;
-    overallEl.className = "font-mono text-xs font-semibold text-slate-400";
+    overallEl.className = "font-mono text-xs font-semibold text-[#6e7681]";
   }
 
   const parts = [];
   if (status === "known_malware") {
-    parts.push(`<div class="font-mono text-rose-300">Model says: ${escapeHtml(modelVerdict || "N/A")}</div>`);
+    parts.push(`<div class="font-mono text-[#f85149]">Model says: ${escapeHtml(modelVerdict || "N/A")}</div>`);
     const sources = Array.isArray(hr.sources) ? hr.sources : [];
     sources.forEach(src => {
       const rows = [
-        `<div><span class="text-slate-400">Source:</span> <span class="font-mono">${escapeHtml(src.name || "unknown")}</span></div>`,
-        `<div><span class="text-slate-400">Family:</span> <span class="font-mono">${escapeHtml(src.family || "unknown")}</span></div>`,
-        `<div><span class="text-slate-400">First seen:</span> <span class="font-mono">${escapeHtml(src.first_seen || "unknown")}</span></div>`,
+        `<div><span class="text-[#6e7681]">Source:</span> <span class="font-mono text-[#e6edf3]">${escapeHtml(src.name || "unknown")}</span></div>`,
+        `<div><span class="text-[#6e7681]">Family:</span> <span class="font-mono text-[#e6edf3]">${escapeHtml(src.family || "unknown")}</span></div>`,
+        `<div><span class="text-[#6e7681]">First seen:</span> <span class="font-mono text-[#e6edf3]">${escapeHtml(src.first_seen || "unknown")}</span></div>`,
       ];
       if (src.detections !== null && src.detections !== undefined) {
-        rows.push(`<div><span class="text-slate-400">Detections:</span> <span class="font-mono">${escapeHtml(src.detections)}</span></div>`);
+        rows.push(`<div><span class="text-[#6e7681]">Detections:</span> <span class="font-mono text-[#e6edf3]">${escapeHtml(src.detections)}</span></div>`);
       }
-      rows.push(`<div><span class="text-slate-400">List date:</span> <span class="font-mono">${escapeHtml(src.list_date || hr.list_date || "unknown")}</span></div>`);
-      parts.push(`<div class="p-2 rounded-lg bg-obsidian-900 border border-rose-500/30 space-y-0.5">${rows.join("")}</div>`);
+      rows.push(`<div><span class="text-[#6e7681]">List date:</span> <span class="font-mono text-[#e6edf3]">${escapeHtml(src.list_date || hr.list_date || "unknown")}</span></div>`);
+      parts.push(`<div class="p-2 rounded bg-surface-900 border border-[#f85149]/30 space-y-0.5">${rows.join("")}</div>`);
     });
   } else if (status === "no_match") {
     const listDate = hr.list_date || "unknown";
-    parts.push(`<div class="font-mono text-slate-300">no match in local list (list date ${escapeHtml(listDate)})</div>`);
+    parts.push(`<div class="font-mono text-[#8b949e]">no match in local list (list date ${escapeHtml(listDate)})</div>`);
     const sources = Array.isArray(hr.sources) ? hr.sources : [];
     if (sources.length) {
       sources.forEach(src => {
         const det = (src.detections !== null && src.detections !== undefined)
-          ? ` · ${escapeHtml(src.detections)} detection(s) (weak signal only)` : "";
+          ? ` · ${escapeHtml(src.detections)} detection(s)` : "";
         parts.push(
-          `<div class="p-2 rounded-lg bg-obsidian-900 border border-obsidian-700 space-y-0.5">` +
-          `<div><span class="text-slate-400">Source:</span> <span class="font-mono">${escapeHtml(src.name || "unknown")}</span>${det}</div>` +
-          `<div><span class="text-slate-400">Family:</span> <span class="font-mono">${escapeHtml(src.family || "unknown")}</span></div>` +
-          `<div><span class="text-slate-400">First seen:</span> <span class="font-mono">${escapeHtml(src.first_seen || "unknown")}</span></div>` +
-          `<div><span class="text-slate-400">List date:</span> <span class="font-mono">${escapeHtml(src.list_date || listDate)}</span></div>` +
+          `<div class="p-2 rounded bg-surface-900 border border-surface-700 space-y-0.5">` +
+          `<div><span class="text-[#6e7681]">Source:</span> <span class="font-mono text-[#e6edf3]">${escapeHtml(src.name || "unknown")}</span>${det}</div>` +
+          `<div><span class="text-[#6e7681]">Family:</span> <span class="font-mono text-[#e6edf3]">${escapeHtml(src.family || "unknown")}</span></div>` +
+          `<div><span class="text-[#6e7681]">First seen:</span> <span class="font-mono text-[#e6edf3]">${escapeHtml(src.first_seen || "unknown")}</span></div>` +
+          `<div><span class="text-[#6e7681]">List date:</span> <span class="font-mono text-[#e6edf3]">${escapeHtml(src.list_date || listDate)}</span></div>` +
           `</div>`
         );
       });
     }
-    parts.push(`<div class="text-amber-300">A missing hash does not mean the file is safe.</div>`);
+    parts.push(`<div class="text-[#d29922]">A missing hash does not mean the file is safe.</div>`);
   } else if (status === "error") {
-    parts.push(`<div class="text-amber-300">Hash reputation lookup failed for one or more sources; the model verdict is unchanged.</div>`);
-    parts.push(`<div class="text-amber-300">A missing hash does not mean the file is safe.</div>`);
+    parts.push(`<div class="text-[#d29922]">Hash lookup failed; model verdict unchanged.</div>`);
   } else if (status === "disabled") {
-    parts.push(`<div class="text-slate-400">Hash reputation add-on is disabled; core model behavior and verdict are unchanged.</div>`);
+    parts.push(`<div class="text-[#6e7681]">Hash reputation add-on is disabled.</div>`);
   } else {
-    parts.push(`<div class="text-slate-400">No hash reputation result available.</div>`);
+    parts.push(`<div class="text-[#6e7681]">No hash reputation result available.</div>`);
   }
   detailsEl.innerHTML = parts.join("");
 }
@@ -430,15 +665,15 @@ function renderEvidence(data) {
   if (authBadge && authDetail) {
     const st = String(auth.status || "unavailable").toLowerCase();
     const cls = {
-      valid: "bg-emerald-500/15 border-emerald-500/40 text-emerald-300",
-      invalid: "bg-rose-500/15 border-rose-500/40 text-rose-300",
-      absent: "bg-slate-500/15 border-slate-500/40 text-slate-300",
-      error: "bg-amber-500/15 border-amber-500/40 text-amber-300",
-    }[st] || "bg-obsidian-850 border-obsidian-700 text-slate-400";
+      valid: "bg-[#3fb950]/15 border-[#3fb950]/40 text-[#3fb950]",
+      invalid: "bg-[#f85149]/15 border-[#f85149]/40 text-[#f85149]",
+      absent: "bg-surface-850 border-surface-600 text-[#8b949e]",
+      error: "bg-[#d29922]/15 border-[#d29922]/40 text-[#d29922]",
+    }[st] || "bg-surface-850 border-surface-700 text-[#6e7681]";
     authBadge.textContent = st.toUpperCase();
-    authBadge.className = `font-mono text-[10px] px-2 py-0.5 rounded-md border ${cls}`;
-    const signer = auth.signer ? `<div class="font-mono text-slate-200">${escapeHtml(auth.signer)}</div>` : "";
-    const detail = auth.detail ? `<div class="text-slate-400">${escapeHtml(auth.detail)}</div>` : "";
+    authBadge.className = `font-mono text-[10px] px-1.5 py-0.5 rounded border ${cls}`;
+    const signer = auth.signer ? `<div class="font-mono text-[#e6edf3]">${escapeHtml(auth.signer)}</div>` : "";
+    const detail = auth.detail ? `<div class="text-[#6e7681]">${escapeHtml(auth.detail)}</div>` : "";
     authDetail.innerHTML = `${signer}${detail}` || "&mdash;";
   }
 
@@ -450,17 +685,17 @@ function renderEvidence(data) {
     const st = String(yara.status || "unavailable").toLowerCase();
     if (st === "matched" && matches.length) {
       yaraBadge.textContent = `${matches.length} MATCH${matches.length === 1 ? "" : "ES"}`;
-      yaraBadge.className = "font-mono text-[10px] px-2 py-0.5 rounded-md border bg-amber-500/15 border-amber-500/40 text-amber-300";
+      yaraBadge.className = "font-mono text-[10px] px-1.5 py-0.5 rounded border bg-[#d29922]/15 border-[#d29922]/40 text-[#d29922]";
       yaraDetail.innerHTML = matches.map(m =>
-        `<div><span class="font-mono text-amber-300">${escapeHtml(m.rule)}</span> &mdash; <span class="text-slate-400">${escapeHtml(m.description)}</span></div>`
-      ).join("") + `<div class="text-[10px] text-slate-500">Static rule evidence only; never overrides model verdict.</div>`;
+        `<div><span class="font-mono text-[#e3b341]">${escapeHtml(m.rule)}</span> &mdash; <span class="text-[#8b949e]">${escapeHtml(m.description)}</span></div>`
+      ).join("") + `<div class="text-[10px] text-[#6e7681]">Static rule evidence only; never overrides verdict.</div>`;
     } else if (st === "clean") {
       yaraBadge.textContent = "CLEAN";
-      yaraBadge.className = "font-mono text-[10px] px-2 py-0.5 rounded-md border bg-slate-500/15 border-slate-500/40 text-slate-300";
-      yaraDetail.innerHTML = `<div class="text-slate-400">No matches across ${escapeHtml(yara.rules_loaded || 0)} rules (${escapeHtml(yara.rules_file || "basic")}).</div>`;
+      yaraBadge.className = "font-mono text-[10px] px-1.5 py-0.5 rounded border bg-surface-850 border-surface-600 text-[#8b949e]";
+      yaraDetail.innerHTML = `<div class="text-[#6e7681]">No matches across ${escapeHtml(yara.rules_loaded || 0)} rules (${escapeHtml(yara.rules_file || "basic")}).</div>`;
     } else {
       yaraBadge.textContent = st.toUpperCase();
-      yaraBadge.className = "font-mono text-[10px] px-2 py-0.5 rounded-md border bg-obsidian-850 border-obsidian-700 text-slate-400";
+      yaraBadge.className = "font-mono text-[10px] px-1.5 py-0.5 rounded border bg-surface-850 border-surface-700 text-[#6e7681]";
       yaraDetail.textContent = yara.detail || "Unavailable";
     }
   }
@@ -485,7 +720,7 @@ function renderAnalysisResult(data) {
   if (data.bundle_version) {
     document.getElementById("header-model-pill").textContent = String(data.bundle_version);
   }
-  latPill.textContent = `${data.elapsed_time_s}s · GNN ${Number(data.model_time_ms || 0).toFixed(1)}ms${data.cache_hit ? " · cached" : ""}`;
+  latPill.textContent = `${data.elapsed_time_s}s · ${Number(data.model_time_ms || 0).toFixed(1)}ms${data.cache_hit ? " · cached" : ""}`;
   latPill.classList.remove("hidden");
 
   const badge = document.getElementById("verdict-badge");
@@ -494,26 +729,26 @@ function renderAnalysisResult(data) {
   const sub = document.getElementById("verdict-subtitle");
 
   if (data.is_abstention) {
-    vText.textContent = `ABSTAINED (${data.abstention_code || "GATE"})`;
-    badge.className = "px-3.5 py-2 rounded-xl border border-slate-500/50 bg-slate-500/15 text-slate-200 font-bold text-xs tracking-wider uppercase flex items-center gap-2";
-    dot.className = "w-2.5 h-2.5 rounded-full bg-slate-400";
+    vText.textContent = `ABSTAINED · ${data.abstention_code || "GATE"}`;
+    badge.className = "shrink-0 px-2.5 py-1.5 rounded-md border border-surface-600 bg-surface-850 text-[#e6edf3] font-mono font-semibold text-[11px] tracking-wider uppercase flex items-center gap-2";
+    dot.className = "w-2 h-2 rounded-full bg-[#8b949e]";
     sub.textContent = data.why_no_verdict || data.abstention_reason || "Abstained at static pre-screen.";
   } else if (data.verdict === "MALWARE") {
     vText.textContent = "MALWARE";
-    badge.className = "px-3.5 py-2 rounded-xl border border-rose-500/50 bg-rose-500/15 text-rose-300 font-bold text-xs tracking-wider uppercase flex items-center gap-2";
-    dot.className = "w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.9)]";
+    badge.className = "shrink-0 px-2.5 py-1.5 rounded-md border border-[#f85149]/50 bg-[#f85149]/15 text-[#f85149] font-mono font-semibold text-[11px] tracking-wider uppercase flex items-center gap-2";
+    dot.className = "w-2 h-2 rounded-full bg-[#f85149]";
     const hi = Number(data.thresholds?.high || 0);
     sub.textContent = `Score exceeded ${pe.arch_key || ""} malware cutoff (${hi >= 0 ? "+" : ""}${hi.toFixed(2)}).`;
   } else if (data.verdict === "BENIGN") {
     vText.textContent = "BENIGN";
-    badge.className = "px-3.5 py-2 rounded-xl border border-emerald-500/50 bg-emerald-500/15 text-emerald-300 font-bold text-xs tracking-wider uppercase flex items-center gap-2";
-    dot.className = "w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]";
-    sub.textContent = `Clean native control-flow profile below ${pe.arch_key || ""} low boundary (${Number(data.thresholds?.low || 0).toFixed(2)}).`;
+    badge.className = "shrink-0 px-2.5 py-1.5 rounded-md border border-[#3fb950]/50 bg-[#3fb950]/15 text-[#3fb950] font-mono font-semibold text-[11px] tracking-wider uppercase flex items-center gap-2";
+    dot.className = "w-2 h-2 rounded-full bg-[#3fb950]";
+    sub.textContent = `Below ${pe.arch_key || ""} benign boundary (${Number(data.thresholds?.low || 0).toFixed(2)}).`;
   } else {
-    vText.textContent = "NEEDS REVIEW";
-    badge.className = "px-3.5 py-2 rounded-xl border border-amber-500/50 bg-amber-500/15 text-amber-300 font-bold text-xs tracking-wider uppercase flex items-center gap-2";
-    dot.className = "w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]";
-    sub.textContent = (data.review_reasons && data.review_reasons[0]) || "Inside calibrated uncertainty / toolchain review zone.";
+    vText.textContent = "REVIEW";
+    badge.className = "shrink-0 px-2.5 py-1.5 rounded-md border border-[#d29922]/50 bg-[#d29922]/15 text-[#d29922] font-mono font-semibold text-[11px] tracking-wider uppercase flex items-center gap-2";
+    dot.className = "w-2 h-2 rounded-full bg-[#d29922]";
+    sub.textContent = (data.review_reasons && data.review_reasons[0]) || "Inside calibrated uncertainty zone.";
   }
 
   const leanEl = document.getElementById("review-leaning-line");
@@ -521,8 +756,8 @@ function renderAnalysisResult(data) {
     if (!data.is_abstention && data.verdict === "REVIEW" && data.review_leaning) {
       const pct = Math.round(Number(data.review_leaning_confidence || 0) * 100);
       const isMalLean = data.review_leaning === "likely_malware";
-      leanEl.textContent = `Best guess (not a final verdict): ${isMalLean ? "Likely malware" : "Likely benign"} (${pct}%)`;
-      leanEl.className = `text-xs font-mono mt-1 ${isMalLean ? "text-rose-300" : "text-emerald-300"}`;
+      leanEl.textContent = `Best guess (not a verdict): ${isMalLean ? "Likely malware" : "Likely benign"} (${pct}%)`;
+      leanEl.className = `text-[11px] font-mono mt-0.5 tabular ${isMalLean ? "text-[#f85149]" : "text-[#3fb950]"}`;
       leanEl.classList.remove("hidden");
     } else {
       leanEl.classList.add("hidden");
@@ -531,7 +766,6 @@ function renderAnalysisResult(data) {
 
   updateThresholdGauge(data);
 
-  // Warnings box
   const warnBox = document.getElementById("warnings-box");
   const allWarnings = [...(data.warnings || [])];
   const isNative = !String(data.bundle_version || "").startsWith("v7");
@@ -545,19 +779,18 @@ function renderAnalysisResult(data) {
     warnBox.classList.add("hidden");
   }
 
-  // Static PE Signals Grid
   const signals = [
-    { label: "Architecture", value: pe.architecture || "N/A", accent: "text-cyan-300" },
-    { label: "Total Basic Blocks", value: (gm.num_nodes || 0).toLocaleString(), accent: "text-white" },
-    { label: "Total CFG Edges", value: (gm.num_edges || 0).toLocaleString(), accent: "text-white" },
-    { label: "Max Section Entropy", value: pe.max_section_entropy !== undefined ? String(pe.max_section_entropy) : "N/A", accent: (pe.max_section_entropy || 0) > 7.2 ? "text-rose-400" : "text-slate-200" },
-    { label: "Packer / CLR Gate", value: data.is_abstention ? `Blocked (${data.abstention_code})` : "Passed", accent: data.is_abstention ? "text-amber-400" : "text-emerald-400" },
-    { label: "Toolchain / Size", value: `${tc.toolchain_tag || "N/A"} · ${formatBytes(pe.file_size || 0)}`, accent: "text-slate-300" },
+    { label: "Architecture", value: pe.architecture || "N/A", accent: "text-[#e6edf3]" },
+    { label: "Basic Blocks", value: (gm.num_nodes || 0).toLocaleString(), accent: "text-white tabular" },
+    { label: "CFG Edges", value: (gm.num_edges || 0).toLocaleString(), accent: "text-white tabular" },
+    { label: "Max Entropy", value: pe.max_section_entropy !== undefined ? String(pe.max_section_entropy) : "N/A", accent: (pe.max_section_entropy || 0) > 7.2 ? "text-[#f85149] tabular" : "text-[#e6edf3] tabular" },
+    { label: "Pre-Screen", value: data.is_abstention ? `Blocked (${data.abstention_code})` : "Passed", accent: data.is_abstention ? "text-[#d29922]" : "text-[#3fb950]" },
+    { label: "Toolchain / Size", value: `${tc.toolchain_tag || "N/A"} · ${formatBytes(pe.file_size || 0)}`, accent: "text-[#8b949e] tabular" },
   ];
   document.getElementById("pe-signals-grid").innerHTML = signals.map(sig => `
-    <div class="p-2.5 rounded-xl bg-obsidian-850 border border-obsidian-700/80">
-      <div class="text-[10px] text-slate-400">${escapeHtml(sig.label)}</div>
-      <div class="font-mono text-xs font-semibold ${sig.accent} mt-0.5 truncate">${escapeHtml(sig.value)}</div>
+    <div class="px-2.5 py-2 rounded bg-surface-850 border border-surface-700">
+      <div class="text-[10px] text-[#6e7681]">${escapeHtml(sig.label)}</div>
+      <div class="font-mono text-xs font-medium ${sig.accent} mt-0.5 truncate">${escapeHtml(sig.value)}</div>
     </div>
   `).join("");
 
@@ -573,8 +806,8 @@ function renderAnalysisResult(data) {
     document.getElementById("full-count-badge").textContent = "(0)";
     document.getElementById("hotspot-count-badge").textContent = "(0)";
     document.getElementById("top-blocks-list").innerHTML = `
-      <div class="p-4 rounded-xl bg-obsidian-850 border border-obsidian-700 text-xs text-slate-400 text-center">
-        No CFG attention weights computed because static pre-screening abstained before disassembly.
+      <div class="p-3 rounded bg-surface-850 border border-surface-700 text-xs text-[#6e7681] text-center">
+        No CFG blocks extracted — pre-screen abstained before disassembly.
       </div>`;
     gnnBox.classList.add("hidden");
     activeNodes = [];
@@ -605,32 +838,30 @@ function renderAnalysisResult(data) {
 function renderTopBlocksList(blocks, verdict) {
   const listEl = document.getElementById("top-blocks-list");
   if (!blocks.length) {
-    listEl.innerHTML = `<div class="p-3 text-xs text-slate-400">No blocks available.</div>`;
+    listEl.innerHTML = `<div class="p-3 text-xs text-[#6e7681]">No blocks available.</div>`;
     return;
   }
-  const barColor = verdict === "BENIGN" ? "bg-emerald-400" : verdict === "REVIEW" ? "bg-amber-400" : "bg-rose-500";
-  listEl.innerHTML = blocks.slice(0, 12).map((b, idx) => {
+  const barColor = verdict === "BENIGN" ? "bg-[#3fb950]" : verdict === "REVIEW" ? "bg-[#d29922]" : "bg-[#f85149]";
+  listEl.innerHTML = blocks.slice(0, 10).map((b, idx) => {
     const isSel = selectedNodeId === b.node_id;
     return `
-      <button data-node-id="${b.node_id}" class="hotspot-row w-full text-left p-3 rounded-xl border transition-all ${
-        isSel ? "bg-obsidian-800 border-cyan-400/70 shadow-md" : "bg-obsidian-850/90 border-obsidian-700/80 hover:border-obsidian-600 hover:bg-obsidian-800/70"
+      <button data-node-id="${b.node_id}" class="hotspot-row w-full text-left px-2.5 py-2 rounded border transition-colors ${
+        isSel ? "bg-surface-800 border-accent" : "bg-surface-850 border-surface-700 hover:border-surface-600"
       }">
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
-            <span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-obsidian-950 text-slate-400 border border-obsidian-700">#${idx + 1}</span>
-            <span class="font-mono text-xs font-semibold text-cyan-300">${escapeHtml(b.address)}</span>
+        <div class="flex items-center justify-between gap-2 tabular">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="font-mono text-[10px] text-[#6e7681]">#${idx + 1}</span>
+            <span class="font-mono text-xs font-medium text-white">${escapeHtml(b.address)}</span>
+            ${b.function_name
+              ? `<span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface-900 border border-surface-600 text-accent truncate">${escapeHtml(b.function_name)}</span>`
+              : ""}
           </div>
-          <span class="font-mono text-xs font-bold text-white">${(b.attention * 100).toFixed(2)}%</span>
+          <span class="font-mono text-[11px] font-semibold text-[#e6edf3] shrink-0">${(b.attention * 100).toFixed(2)}%</span>
         </div>
-        <div class="w-full h-1.5 bg-obsidian-950 rounded-full overflow-hidden my-2">
-          <div class="h-full ${barColor} rounded-full" style="width: ${Math.max(4, Math.round(b.norm_attention * 100))}%"></div>
+        <div class="w-full h-1 bg-surface-950 rounded-sm overflow-hidden mt-1.5">
+          <div class="h-full ${barColor}" style="width: ${Math.max(4, Math.round(b.norm_attention * 100))}%"></div>
         </div>
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <span class="text-[11px] text-slate-400">in=${b.in_degree} out=${b.out_degree} &middot; ${b.instruction_count} insns</span>
-          ${b.function_name
-            ? `<span class="font-mono text-[10px] px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/30 text-cyan-300">${escapeHtml(b.function_name)}</span>`
-            : `<span class="font-mono text-[10px] px-2 py-0.5 rounded-md bg-obsidian-900 text-slate-400">Internal Block</span>`}
-        </div>
+        <div class="text-[10px] font-mono text-[#6e7681] mt-1 tabular">in:${b.in_degree} out:${b.out_degree} &middot; ${b.instruction_count} insns</div>
       </button>`;
   }).join("");
 
@@ -653,7 +884,7 @@ async function inspectNode(nodeId, centerCamera = true, switchTab = true) {
     if (n) {
       camera.targetX = n.x;
       camera.targetY = n.y;
-      camera.targetZoom = Math.max(camera.targetZoom, viewMode === "full" ? 3.2 : 1.7);
+      camera.targetZoom = Math.max(camera.targetZoom, viewMode === "full" ? 2.8 : 1.35);
     }
   }
   if (switchTab) activateRightTab("disasm");
@@ -666,28 +897,26 @@ async function inspectNode(nodeId, centerCamera = true, switchTab = true) {
 
     document.getElementById("disasm-addr-badge").textContent = d.address;
     document.getElementById("insp-addr").textContent = d.address;
-    document.getElementById("insp-type").textContent = d.is_hooked ? "Hooked External API" : "Code Basic Block";
+    document.getElementById("insp-type").textContent = d.is_hooked ? "External API" : "Basic Block";
     document.getElementById("insp-att").textContent = `${(d.attention * 100).toFixed(3)}%`;
     document.getElementById("insp-deg").textContent = `${d.in_degree} / ${d.out_degree}`;
-    document.getElementById("insp-role").textContent = d.function_name || "Internal Block";
+    document.getElementById("insp-role").textContent = d.function_name || "internal";
 
     const sf = d.structural_features || {};
-    const flagTags = Object.entries(sf)
-      .filter(([, v]) => v)
-      .map(([k]) => k.replace(/^is_|^has_/, ""));
+    const flagTags = Object.entries(sf).filter(([, v]) => v).map(([k]) => k.replace(/^is_|^has_/, ""));
     document.getElementById("insp-tags").innerHTML = [
-      `Instructions: ${d.instruction_count}`,
-      `Size: ${d.size_bytes} B`,
-      ...(flagTags.length ? flagTags.map(t => `Flag: ${t}`) : ["Sequential Block"]),
-    ].map(t => `<span class="text-[10px] font-mono px-2 py-1 rounded-md bg-obsidian-850 border border-obsidian-700 text-slate-300">${escapeHtml(t)}</span>`).join("");
+      `insns: ${d.instruction_count}`,
+      `size: ${d.size_bytes}B`,
+      ...(flagTags.length ? flagTags : ["sequential"]),
+    ].map(t => `<span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface-850 border border-surface-700 text-[#8b949e]">${escapeHtml(t)}</span>`).join("");
 
     const mnems = d.mnemonics || [];
     if (mnems.length > 0) {
       document.getElementById("insp-asm").innerHTML = mnems.map((m, idx) =>
-        `<div><span class="text-slate-500 select-none">${String(idx).padStart(3, "0")}  </span><span class="asm-mnemonic">${escapeHtml(m)}</span></div>`
+        `<div><span class="text-[#6e7681] select-none">${String(idx).padStart(3, "0")}  </span><span class="asm-mnemonic">${escapeHtml(m)}</span></div>`
       ).join("");
     } else {
-      document.getElementById("insp-asm").innerHTML = `<span class="asm-comment">; No capstone mnemonics recorded (${escapeHtml(d.function_name || "API import stub")})</span>`;
+      document.getElementById("insp-asm").innerHTML = `<span class="asm-comment">; No capstone mnemonics (${escapeHtml(d.function_name || "import stub")})</span>`;
     }
   } catch (err) {
     document.getElementById("insp-asm").textContent = `; Error loading block #${nodeId}: ${err.message}`;
@@ -700,13 +929,13 @@ function renderEmptyDisasm() {
   document.getElementById("insp-type").textContent = "Abstained";
   document.getElementById("insp-att").textContent = "0.000";
   document.getElementById("insp-deg").textContent = "0 / 0";
-  document.getElementById("insp-role").textContent = "Static Gate";
+  document.getElementById("insp-role").textContent = "gate";
   document.getElementById("insp-tags").innerHTML = "";
-  document.getElementById("insp-asm").textContent = "; Disassembly skipped — binary abstained at StaticPEInspector pre-screen.";
+  document.getElementById("insp-asm").textContent = "; Disassembly skipped — abstained at static pre-screen.";
 }
 
 // =========================================================================
-// 3. 3-STAGE SCAN MODAL & LIVE /api/analyze CALLER
+// 3. SCAN MODAL & LIVE /api/analyze
 // =========================================================================
 function startScanModal(label) {
   stageTimers.forEach(t => clearTimeout(t));
@@ -716,30 +945,30 @@ function startScanModal(label) {
   document.getElementById("scan-filename").textContent = label;
 
   [1, 2, 3].forEach(idx => {
-    document.getElementById(`stage-${idx}`).className = "p-3.5 rounded-xl bg-obsidian-850 border border-obsidian-700 flex items-center justify-between transition-all";
-    document.getElementById(`stage-${idx}-icon`).className = "w-6 h-6 rounded-full bg-obsidian-700 text-slate-400 text-xs font-mono flex items-center justify-center";
+    document.getElementById(`stage-${idx}`).className = "px-3 py-2.5 rounded-md bg-surface-850 border border-surface-700 flex items-center justify-between";
+    document.getElementById(`stage-${idx}-icon`).className = "w-5 h-5 rounded bg-surface-700 text-[#8b949e] text-[10px] font-mono flex items-center justify-center";
     document.getElementById(`stage-${idx}-status`).textContent = "Queued";
-    document.getElementById(`stage-${idx}-status`).className = "font-mono text-[11px] text-slate-500";
+    document.getElementById(`stage-${idx}-status`).className = "font-mono text-[10px] text-[#6e7681]";
   });
   bar.style.width = "10%";
   modal.classList.remove("hidden");
   modal.classList.add("flex");
 
   const activate = (idx, txt) => {
-    document.getElementById(`stage-${idx}`).className = "p-3.5 rounded-xl bg-obsidian-800 border border-cyan-500/50 flex items-center justify-between transition-all";
-    document.getElementById(`stage-${idx}-icon`).className = "w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-400 text-xs font-mono flex items-center justify-center";
+    document.getElementById(`stage-${idx}`).className = "px-3 py-2.5 rounded-md bg-surface-800 border border-accent/60 flex items-center justify-between";
+    document.getElementById(`stage-${idx}-icon`).className = "w-5 h-5 rounded bg-accent/20 text-accent text-[10px] font-mono flex items-center justify-center";
     document.getElementById(`stage-${idx}-status`).textContent = txt;
-    document.getElementById(`stage-${idx}-status`).className = "font-mono text-[11px] text-cyan-300";
+    document.getElementById(`stage-${idx}-status`).className = "font-mono text-[10px] text-accent";
   };
   const complete = (idx) => {
-    document.getElementById(`stage-${idx}`).className = "p-3.5 rounded-xl bg-obsidian-850 border border-emerald-500/30 flex items-center justify-between transition-all";
-    document.getElementById(`stage-${idx}-icon`).className = "w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-400 text-xs font-mono flex items-center justify-center";
+    document.getElementById(`stage-${idx}`).className = "px-3 py-2.5 rounded-md bg-surface-850 border border-[#3fb950]/40 flex items-center justify-between";
+    document.getElementById(`stage-${idx}-icon`).className = "w-5 h-5 rounded bg-[#3fb950]/20 text-[#3fb950] text-[10px] font-mono flex items-center justify-center";
     document.getElementById(`stage-${idx}-status`).textContent = "Done";
-    document.getElementById(`stage-${idx}-status`).className = "font-mono text-[11px] text-emerald-400";
+    document.getElementById(`stage-${idx}-status`).className = "font-mono text-[10px] text-[#3fb950]";
   };
 
-  activate(1, "Inspecting...");
-  stageTimers.push(setTimeout(() => { complete(1); activate(2, "Extracting CFG..."); bar.style.width = "48%"; }, 350));
+  activate(1, "Checking...");
+  stageTimers.push(setTimeout(() => { complete(1); activate(2, "Extracting..."); bar.style.width = "48%"; }, 350));
   stageTimers.push(setTimeout(() => { complete(2); activate(3, "Scoring..."); bar.style.width = "82%"; }, 1500));
 }
 
@@ -764,8 +993,8 @@ function renderAnalysisError(label, message) {
   document.getElementById("active-arch-pill").textContent = "Error";
   document.getElementById("active-latency-pill").classList.add("hidden");
   document.getElementById("verdict-text").textContent = "ERROR";
-  document.getElementById("verdict-badge").className = "px-3.5 py-2 rounded-xl border border-rose-500/50 bg-rose-500/15 text-rose-300 font-bold text-xs tracking-wider uppercase flex items-center gap-2";
-  document.getElementById("verdict-dot").className = "w-2.5 h-2.5 rounded-full bg-rose-500";
+  document.getElementById("verdict-badge").className = "shrink-0 px-2.5 py-1.5 rounded-md border border-[#f85149]/50 bg-[#f85149]/15 text-[#f85149] font-mono font-semibold text-[11px] tracking-wider uppercase flex items-center gap-2";
+  document.getElementById("verdict-dot").className = "w-2 h-2 rounded-full bg-[#f85149]";
   document.getElementById("verdict-subtitle").textContent = message;
   renderHashReputation({ hash_reputation: { status: "unavailable" }, model_verdict: "ERROR", overall_verdict: "ERROR" });
 
@@ -773,12 +1002,12 @@ function renderAnalysisError(label, message) {
   document.getElementById("warnings-box").classList.add("hidden");
   document.getElementById("pe-signals-grid").innerHTML = "";
   document.getElementById("abstained-overlay").classList.remove("hidden");
-  document.getElementById("abstained-code-badge").textContent = "Upload / Request Error";
+  document.getElementById("abstained-code-badge").textContent = "Request Error";
   document.getElementById("abstained-reason").textContent = message;
   document.getElementById("full-count-badge").textContent = "(0)";
   document.getElementById("hotspot-count-badge").textContent = "(0)";
   document.getElementById("top-blocks-list").innerHTML = `
-    <div class="p-4 rounded-xl bg-obsidian-850 border border-rose-500/30 text-xs text-rose-300 text-center">
+    <div class="p-3 rounded bg-surface-850 border border-[#f85149]/35 text-xs text-[#f85149] text-center">
       ${escapeHtml(message)}
     </div>`;
   document.getElementById("gnn-explainer-box").classList.add("hidden");
@@ -821,18 +1050,18 @@ async function initHealthBadge() {
     const pill = document.getElementById("header-model-pill");
     const hrDate = h.hash_reputation && h.hash_reputation.list_date;
     if (pill) {
-      pill.textContent = hrDate ? `v7.2-loso-c2 · DB ${hrDate}` : "v7.2-loso-c2";
+      pill.textContent = hrDate ? `v7.2-loso-c2 · hash db ${hrDate}` : "v7.2-loso-c2";
     }
   } catch (_) {}
 }
 
 // =========================================================================
-// 4. INTERACTIVITY: CANVAS HIT-TEST, TABS, SEARCH, GNNEXPLAINER, UPLOAD
+// 4. INTERACTIVITY: HIT-TEST, ZOOM-TO-CURSOR, TABS, SEARCH, UPLOAD
 // =========================================================================
 function findNodeAtScreen(sx, sy) {
   if (!currentScan || currentScan.is_abstention) return null;
   let best = null;
-  let bestDist = 14;
+  let bestDist = 18;
   for (let i = activeNodes.length - 1; i >= 0; i--) {
     const n = activeNodes[i];
     const p = worldToScreen(n.x, n.y);
@@ -875,9 +1104,9 @@ window.addEventListener("mousemove", e => {
       hoveredNodeId = hit.id;
       canvas.style.cursor = "pointer";
       document.getElementById("tt-addr").textContent = hit.addr;
-      document.getElementById("tt-att").textContent = `RelAtt: ${hit.att.toFixed(2)}`;
+      document.getElementById("tt-att").textContent = `Att ${(hit.att * 100).toFixed(1)}%`;
       document.getElementById("tt-api").textContent = hit.api ? `API: ${hit.api}` : "Internal Block";
-      tooltip.style.left = `${Math.min(rect.width - 190, sx + 14)}px`;
+      tooltip.style.left = `${Math.min(rect.width - 200, sx + 14)}px`;
       tooltip.style.top = `${Math.max(10, sy - 14)}px`;
       tooltip.classList.remove("hidden");
     } else {
@@ -899,8 +1128,16 @@ window.addEventListener("mouseup", e => {
 
 canvas.addEventListener("wheel", e => {
   e.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+  const wxBefore = (sx - rect.width / 2) / camera.targetZoom + camera.targetX;
+  const wyBefore = (sy - rect.height / 2) / camera.targetZoom + camera.targetY;
   const factor = e.deltaY < 0 ? 1.18 : 0.85;
-  camera.targetZoom = Math.min(18.0, Math.max(0.45, camera.targetZoom * factor));
+  const nextZoom = Math.min(18.0, Math.max(0.35, camera.targetZoom * factor));
+  camera.targetX = wxBefore - (sx - rect.width / 2) / nextZoom;
+  camera.targetY = wyBefore - (sy - rect.height / 2) / nextZoom;
+  camera.targetZoom = nextZoom;
 }, { passive: false });
 
 function activateRightTab(tab) {
@@ -910,14 +1147,14 @@ function activateRightTab(tab) {
   const disPanel = document.getElementById("panel-disasm");
 
   if (tab === "explain") {
-    expBtn.className = "py-2 px-3 rounded-xl text-xs font-semibold transition-all bg-obsidian-800 text-white border border-obsidian-700 shadow-sm";
-    disBtn.className = "py-2 px-3 rounded-xl text-xs font-semibold transition-all text-slate-400 hover:text-slate-200 border border-transparent flex items-center justify-center gap-1.5";
+    expBtn.className = "py-2.5 px-3 text-xs font-medium border-b-2 border-accent text-white transition-colors";
+    disBtn.className = "py-2.5 px-3 text-xs font-medium border-b-2 border-transparent text-[#8b949e] hover:text-white transition-colors flex items-center gap-1.5";
     expPanel.classList.remove("hidden");
     disPanel.classList.add("hidden");
     disPanel.classList.remove("flex");
   } else {
-    disBtn.className = "py-2 px-3 rounded-xl text-xs font-semibold transition-all bg-obsidian-800 text-white border border-obsidian-700 shadow-sm flex items-center justify-center gap-1.5";
-    expBtn.className = "py-2 px-3 rounded-xl text-xs font-semibold transition-all text-slate-400 hover:text-slate-200 border border-transparent";
+    disBtn.className = "py-2.5 px-3 text-xs font-medium border-b-2 border-accent text-white transition-colors flex items-center gap-1.5";
+    expBtn.className = "py-2.5 px-3 text-xs font-medium border-b-2 border-transparent text-[#8b949e] hover:text-white transition-colors";
     disPanel.classList.remove("hidden");
     disPanel.classList.add("flex");
     expPanel.classList.add("hidden");
@@ -929,7 +1166,7 @@ document.getElementById("tab-disasm").addEventListener("click", () => activateRi
 document.getElementById("btn-view-full").addEventListener("click", () => setViewMode("full"));
 document.getElementById("btn-view-hotspots").addEventListener("click", () => setViewMode("hotspots"));
 document.getElementById("zoom-in").addEventListener("click", () => { camera.targetZoom = Math.min(18.0, camera.targetZoom * 1.3); });
-document.getElementById("zoom-out").addEventListener("click", () => { camera.targetZoom = Math.max(0.45, camera.targetZoom * 0.75); });
+document.getElementById("zoom-out").addEventListener("click", () => { camera.targetZoom = Math.max(0.35, camera.targetZoom * 0.75); });
 document.getElementById("zoom-reset").addEventListener("click", resetCamera);
 
 const searchInput = document.getElementById("graph-search");
@@ -953,7 +1190,7 @@ searchInput.addEventListener("input", e => {
     if (match) {
       camera.targetX = match.x;
       camera.targetY = match.y;
-      camera.targetZoom = Math.max(camera.targetZoom, 2.2);
+      camera.targetZoom = Math.max(camera.targetZoom, 2.0);
     }
   }
 });
@@ -978,8 +1215,8 @@ document.getElementById("btn-run-gnn-explainer").addEventListener("click", async
     const data = await resp.json();
     const fb = data.feature_breakdown || {};
     out.innerHTML = `
-      <div><strong>Structural:</strong> ${fb.structural_pct}% | <strong>Tokens:</strong> ${fb.token_pct}% | <strong>Fidelity+:</strong> ${((data.fidelity_score || 0) * 100).toFixed(1)}%</div>
-      <div class="text-slate-400">${escapeHtml(data.explanation_summary || "")}</div>`;
+      <div><strong class="text-[#e6edf3]">Structural:</strong> ${fb.structural_pct}% | <strong class="text-[#e6edf3]">Tokens:</strong> ${fb.token_pct}% | <strong class="text-[#e6edf3]">Fidelity+:</strong> ${((data.fidelity_score || 0) * 100).toFixed(1)}%</div>
+      <div class="text-[#8b949e]">${escapeHtml(data.explanation_summary || "")}</div>`;
     out.classList.remove("hidden");
   } catch (err) {
     out.textContent = `GNNExplainer error: ${err.message}`;
