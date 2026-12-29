@@ -11,7 +11,7 @@
     "rate_limit_requests": 30,
     "rate_limit_window_s": 60,
     "log_format": "json",
-    "upload_temp_dir": "manual_testing/batch80/_scan_tmp"
+    "upload_temp_dir": ""
   },
   "models": {
     "reduced_arm": {
